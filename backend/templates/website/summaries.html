@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Saved summaries · MemRelay{% endblock %}
+{% block content %}
+  <header class="page-heading"><h1>Saved summaries</h1><p>Open, copy or download a summary from your library.</p></header>
+  <section class="panel" aria-label="Saved summaries">
+    {% if summaries %}
+      <ul class="record-list">
+        {% for summary in summaries %}
+          <li>
+            <div><a class="record-title" href="{% url 'website:summary' summary.pk %}">{{ summary.conversation.title|default:"Untitled conversation" }}</a>
+              <p class="meta">{{ summary.get_mode_display }} · {{ summary.created_at|date:"j M Y, H:i" }}</p>
+            </div>
+            <span class="tag">{{ summary.conversation.get_platform_display }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}{% include "components/empty.html" with empty_title="No saved summaries yet" empty_text="Summaries saved during future context transfers will appear here." only %}{% endif %}
+  </section>
+{% endblock %}

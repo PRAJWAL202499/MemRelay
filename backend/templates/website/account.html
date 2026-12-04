@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Account · MemRelay{% endblock %}
+{% block content %}
+  <header class="page-heading"><h1>Account</h1><p>Your profile and recording guidance.</p></header>
+  <div class="two-column">
+    <section class="panel">
+      <h2>Profile</h2>
+      <dl class="facts profile">
+        <div><dt>Username</dt><dd>{{ user.username }}</dd></div>
+        <div><dt>Email</dt><dd>{{ user.email|default:"None provided" }}</dd></div>
+        <div><dt>Joined</dt><dd>{{ user.date_joined|date:"j M Y" }}</dd></div>
+      </dl>
+    </section>
+    <section class="panel guidance">
+      <h2>Recording</h2>
+      <p>Browser recording will require you to opt in through the extension. Once enabled, new chats will sync after you submit a prompt. Use manual capture if an older chat has never been recorded.</p>
+      <p>The extension will offer its own pause and sign-out controls. Signing out here ends your website session.</p>
+    </section>
+  </div>
+{% endblock %}

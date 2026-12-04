@@ -6,6 +6,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .models import Conversation, Message
+from .services import delete_owned_conversation
 from .serializers import (
     ChatIdentitySerializer,
     ConversationDetailSerializer,
@@ -23,13 +24,10 @@ def conversation_list(request):
 
 @api_view(["GET", "DELETE"])
 def conversation_detail(request, conversation_id):
-    conversations = Conversation.objects.filter(owner=request.user)
     if request.method == "DELETE":
-        with transaction.atomic():
-            conversation = get_object_or_404(conversations, pk=conversation_id)
-            conversation.delete()
+        delete_owned_conversation(request.user, conversation_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
-    conversation = get_object_or_404(conversations, pk=conversation_id)
+    conversation = get_object_or_404(Conversation, owner=request.user, pk=conversation_id)
     return Response(ConversationDetailSerializer(conversation).data)
 
 

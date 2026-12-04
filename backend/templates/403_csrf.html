@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Form expired · MemRelay{% endblock %}
+{% block content %}
+  <section class="panel auth-panel">
+    <h1>Form expired</h1>
+    <p>Go back, reload the form and submit it again.</p>
+    <a class="button" href="{% url 'website:landing' %}">Go to MemRelay</a>
+  </section>
+{% endblock %}

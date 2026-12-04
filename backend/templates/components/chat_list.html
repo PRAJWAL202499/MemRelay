@@ -1,0 +1,10 @@
+<ul class="record-list">
+  {% for chat in chats %}
+    <li>
+      <div><a class="record-title" href="{% url 'website:conversation' chat.pk %}">{{ chat.title|default:"Untitled conversation" }}</a>
+        <p class="meta">{{ chat.get_capture_method_display }} · Updated {{ chat.updated_at|date:"j M Y, H:i" }}</p>
+      </div>
+      <span class="tag">{{ chat.get_platform_display }}</span>
+    </li>
+  {% endfor %}
+</ul>

@@ -1,6 +1,12 @@
-# P01 API contract
+# MemRelay API contract
 
 The local base URL is `http://127.0.0.1:8000`. Keep the trailing slash on routes. Use `Content-Type: application/json` for request bodies and `Authorization: Token <token>` on protected routes. Registration and login are public. Private endpoints return 401 for missing, invalid or revoked tokens and for inactive users. Invalid input returns 400 with field errors, or a `detail` message for malformed JSON. Access by database ID returns 404 for both missing and other users' conversations.
+
+## Website interfaces
+
+The website serves HTML. `/register/`, `/login/` and `/logout/` use Django forms, sessions and CSRF. A website session applies to website pages. The JSON endpoints below continue to use DRF token authentication. The [website route map](DEVELOPMENT.md#website-pages-and-rendering) lists the dashboard and library routes.
+
+`GET /summaries/{id}/download/txt/` and `GET /summaries/{id}/download/md/` require an owner's session and stream a UTF-8 attachment named `memrelay-summary-{id}.txt` or `memrelay-summary-{id}.md`. Summary detail and downloads return 404 for another account's record. The clipboard action copies the text embedded in the detail page. Developer metrics are available as staff-only HTML at `/developer/`. AI generation, transfer recording and extension features remain pending.
 
 ## Accounts
 

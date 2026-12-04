@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Delete conversation · MemRelay{% endblock %}
+{% block content %}
+  <section class="panel auth-panel">
+    <h1>Delete conversation?</h1>
+    <p><strong>{{ chat.title|default:"Untitled conversation" }}</strong> and its saved messages, summaries and transfer history will be permanently deleted.</p>
+    <form class="actions" method="post">
+      {% csrf_token %}
+      <button class="button button-danger" type="submit">Delete conversation</button>
+      <a class="button button-light" href="{% url 'website:conversation' chat.pk %}">Cancel</a>
+    </form>
+  </section>
+{% endblock %}

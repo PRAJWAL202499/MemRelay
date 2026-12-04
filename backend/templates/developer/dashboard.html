@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Developer dashboard · MemRelay{% endblock %}
+{% block content %}
+  <header class="page-heading heading-actions">
+    <div><h1>Developer dashboard</h1><p>Account activity, usage and system checks.</p></div>
+    {% if perms.auth.change_user %}<a class="button button-light" href="{% url 'admin:auth_user_changelist' %}">Manage users in Django Admin</a>{% endif %}
+  </header>
+  <section class="panel system-panel" aria-labelledby="system-heading">
+    <div class="section-heading"><h2 id="system-heading">System checks</h2><span class="meta">Checked {{ checked_at|date:"j M Y, H:i:s" }} UTC</span></div>
+    <dl class="system-status">
+      <div><dt>Backend</dt><dd>Responded</dd></div>
+      <div><dt>Database</dt><dd>{% if database_ok %}Queries passed{% else %}<span class="status-error">Query failed</span>{% endif %}</dd></div>
+      <div><dt>Latest AI request</dt><dd>{% if latest_ai %}{{ latest_ai.get_status_display }}<span class="meta">{{ latest_ai.created_at|date:"j M Y, H:i:s" }} UTC</span>{% else %}Unknown{% if database_ok %}<span class="meta">No requests logged</span>{% endif %}{% endif %}</dd></div>
+      <div><dt>Sync status and errors</dt><dd>Not measured</dd></div>
+    </dl>
+    {% if not database_ok %}<p class="notice notice-error" role="alert">Usage metrics are temporarily unavailable. Try reloading the page.</p>{% endif %}
+  </section>
+  {% if database_ok %}
+    <dl class="metrics">
+      <div class="metric"><dt>Users</dt><dd>{{ users|length }}</dd></div>
+      <div class="metric"><dt>Conversations</dt><dd>{{ totals.conversations }}</dd></div>
+      <div class="metric"><dt>Messages</dt><dd>{{ totals.messages }}</dd></div>
+      <div class="metric metric-accent"><dt>Saved summaries</dt><dd>{{ totals.summaries }}</dd></div>
+    </dl>
+    <div class="developer-breakdown">
+      <section class="panel">
+        <h2>Conversations by platform</h2>
+        <ul class="platform-bars">
+          {% for label, number in platforms %}
+            <li><span>{{ label }}</span><meter aria-label="{{ label }} conversations" min="0" max="{{ totals.conversations|default:1 }}" value="{{ number }}">{{ number }}</meter><strong>{{ number }}</strong></li>
+          {% endfor %}
+        </ul>
+      </section>
+      <section class="panel">
+        <h2>Transfer outcomes</h2>
+        <dl class="stat-list">
+          {% for label, number in outcomes %}<div><dt>{{ label }}</dt><dd>{{ number }}</dd></div>{% endfor %}
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>AI requests</h2>
+        <dl class="stat-list">
+          <div><dt>Total requests</dt><dd>{{ ai_count }}</dd></div>
+          {% for label, number in ai_statuses %}<div><dt>{{ label }}</dt><dd>{{ number }}</dd></div>{% endfor %}
+          <div><dt>Reported input tokens</dt><dd>{{ ai_usage.input_tokens|default_if_none:"Not measured" }}</dd></div>
+          <div><dt>Reported output tokens</dt><dd>{{ ai_usage.output_tokens|default_if_none:"Not measured" }}</dd></div>
+          <div><dt>Average latency</dt><dd>{% if ai_usage.average_duration is not None %}{{ ai_usage.average_duration|floatformat:0 }} ms{% else %}Not measured{% endif %}</dd></div>
+        </dl>
+      </section>
+    </div>
+    <section class="panel" aria-labelledby="users-heading">
+      <h2 id="users-heading">Users</h2>
+      {% if users %}
+        <p class="table-hint meta" id="users-table-hint">Scroll the table to see all columns.</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="users-heading" aria-describedby="users-table-hint">
+          <table>
+            <thead><tr><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Joined</th><th scope="col">Status</th><th scope="col">Chats</th><th scope="col">Messages</th><th scope="col">Summaries</th></tr></thead>
+            <tbody>
+              {% for account in users %}
+                <tr><th scope="row">{{ account.username }}</th><td>{{ account.email|default:"None provided" }}</td><td>{{ account.date_joined|date:"j M Y" }}</td><td>{% if account.is_active %}<span class="tag">Active</span>{% else %}<span class="tag tag-neutral">Disabled</span>{% endif %}</td><td>{{ account.conversations }}</td><td>{{ account.messages }}</td><td>{{ account.summaries }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}{% include "components/empty.html" with empty_title="No users to display" empty_text="Registered accounts will appear here." only %}{% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

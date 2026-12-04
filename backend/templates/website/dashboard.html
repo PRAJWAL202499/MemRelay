@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Overview · MemRelay{% endblock %}
+{% block content %}
+  <header class="page-heading">
+    <h1>Workspace overview</h1>
+    <p>Signed in as <strong>{{ user.username }}</strong></p>
+  </header>
+  <dl class="metrics">
+    <div class="metric"><dt>Conversations</dt><dd>{{ chat_count }}</dd></div>
+    <div class="metric"><dt>Messages</dt><dd>{{ message_count }}</dd></div>
+    <div class="metric"><dt>Saved summaries</dt><dd>{{ summary_count }}</dd></div>
+    <div class="metric metric-accent"><dt>Estimated token reduction</dt><dd>{% if reduction is not None %}{{ reduction }}%{% else %}<span class="unknown">Not measured</span>{% endif %}</dd></div>
+  </dl>
+  <section class="panel">
+    <div class="section-heading"><h2>Recent conversations</h2><a href="{% url 'website:conversations' %}">View conversations</a></div>
+    {% if recent_chats %}{% include "components/chat_list.html" with chats=recent_chats %}
+    {% else %}{% include "components/empty.html" with empty_title="No conversations yet" empty_text="Your recently synced conversations will appear here." only %}{% endif %}
+  </section>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}MemRelay · Carry your context forward{% endblock %}
+{% block main_class %}landing{% endblock %}
+{% block content %}
+  <section class="hero" aria-labelledby="intro">
+    <div class="hero-copy">
+      <h1 id="intro">Carry your context forward.</h1>
+      <p>Keep your AI conversations in one workspace. When you switch assistants, bring the context of your work with you.</p>
+      {% if user.is_authenticated %}
+        <a class="button button-mint" href="{% url 'website:dashboard' %}">Open your workspace</a>
+      {% else %}
+        <a class="button button-mint" href="{% url 'website:register' %}">Create your account</a>
+      {% endif %}
+    </div>
+    <div class="hero-diagram" aria-label="Transfer flow from a recorded conversation to a summary to a destination draft">
+      <div class="diagram-card"><span class="diagram-icon" aria-hidden="true">≡</span><strong>Recorded conversation</strong></div>
+      <div class="diagram-card diagram-active"><span class="diagram-icon" aria-hidden="true">≋</span><strong>Reviewed summary</strong></div>
+      <div class="diagram-card"><span class="diagram-icon" aria-hidden="true">↳</span><strong>Destination draft</strong></div>
+    </div>
+  </section>
+  <section class="landing-details" aria-labelledby="workflow">
+    <div>
+      <h2 id="workflow">From chat to handoff</h2>
+      <p>The workspace is available now. Browser capture and AI-assisted transfers are planned for later releases.</p>
+    </div>
+    <div class="workflow">
+      <article><h3>Record on your terms</h3><p>With recording enabled, new chats will capture automatically. Import an older chat manually the first time you want to save it.</p></article>
+      <article><h3>Choose what you carry</h3><p>Request a context summary when you switch between ChatGPT, Claude or Gemini. Review the draft before sending it yourself.</p></article>
+      <article><h3>Keep your summaries</h3><p>Open any saved summary from the library, then copy it or download it as TXT or Markdown.</p></article>
+    </div>
+  </section>
+{% endblock %}
