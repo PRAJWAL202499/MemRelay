@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
+const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -19,6 +20,7 @@ const sites = {
 const python = process.env.MEMRELAY_TEST_PYTHON ?? path.join(root, ".venv", "Scripts", "python.exe");
 const screenshotDir = process.env.MEMRELAY_P01_SCREENSHOTS ? path.resolve(process.env.MEMRELAY_P01_SCREENSHOTS) : null;
 const p02Screenshots = process.env.MEMRELAY_P02_SCREENSHOTS ? path.resolve(process.env.MEMRELAY_P02_SCREENSHOTS) : null;
+const p03Screenshots = process.env.MEMRELAY_P03_SCREENSHOTS ? path.resolve(process.env.MEMRELAY_P03_SCREENSHOTS) : null;
 const django = "import os,sys; os.environ['DJANGO_SETTINGS_MODULE']='config.settings'; " +
   "from django.conf import settings; settings.DATABASES['default']['NAME']=os.environ['MEMRELAY_FIXTURE_DB']; " +
   "from django.core.management import color; color.supports_color=lambda: False; " +
@@ -51,6 +53,12 @@ async function p02Shot(page, name) {
   if (!p02Screenshots) return;
   await fs.mkdir(p02Screenshots, { recursive: true });
   await page.screenshot({ path: path.join(p02Screenshots, name + ".png"), animations: "disabled" });
+}
+
+async function p03Shot(page, name) {
+  if (!p03Screenshots) return;
+  await fs.mkdir(p03Screenshots, { recursive: true });
+  await page.screenshot({ path: path.join(p03Screenshots, name + ".png"), animations: "disabled" });
 }
 
 function row(platform, i, partial, blank) {
@@ -131,14 +139,40 @@ test("production keeps the prototype platform adapters and DOM readers", async (
   assert.equal(await adapterSource(extension), await adapterSource(path.join(root, "prototype")));
 });
 
-test("P01 and P02 unpacked extension with real Django in disposable Chrome", { timeout: 360_000 }, async (t) => {
+test("Unpacked MemRelay with real Django in disposable Chrome", { timeout: 480_000 }, async (t) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "memrelay-p01-"));
   const dist = path.join(temp, "extension");
   const port = await availablePort();
   const website = `http://127.0.0.1:${port}`;
+  const providerCalls = [];
+  let nextProviderResult = "normal";
+  const fixtureProvider = http.createServer(async (request, response) => {
+    let body = "";
+    for await (const part of request) body += part;
+    const payload = JSON.parse(body);
+    providerCalls.push(payload);
+    const behavior = nextProviderResult;
+    nextProviderResult = "normal";
+    if (behavior === "limited") {
+      response.writeHead(429).end();
+      return;
+    }
+    const instructions = payload.messages[0].content;
+    const content = instructions.includes("Favor fidelity") ?
+      "## Objective\nContinue the synthetic project.\n\n## Decisions\nUse SQLite. Run `manage.py check`. Keep 日本語. Tests are pending." :
+      instructions.includes("Keep only the core") ? "Use SQLite. Run the pending check." :
+        "## Next step\nKeep SQLite and the existing Unicode output. Run the pending check.";
+    await delay(behavior === "slow" ? 2600 : 100);
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content } }],
+      usage: { prompt_tokens: 110, completion_tokens: 30 } }));
+  });
+  await new Promise((resolve) => fixtureProvider.listen(0, "127.0.0.1", resolve));
   const dbEnv = { ...process.env, MEMRELAY_FIXTURE_DB: path.join(temp, "fixture.sqlite3"),
     DJANGO_DEBUG: "True", DJANGO_ALLOWED_HOSTS: "127.0.0.1", DJANGO_COLORS: "nocolor",
-    MEMRELAY_AI_BASE_URL: "", MEMRELAY_AI_API_KEY: "", MEMRELAY_AI_MODEL: "" };
+    MEMRELAY_AI_BASE_URL: `http://127.0.0.1:${fixtureProvider.address().port}/v1`,
+    MEMRELAY_AI_API_KEY: "fixture-key", MEMRELAY_AI_MODEL: "synthetic-model",
+    MEMRELAY_AI_CONTEXT_TOKENS: "8192", MEMRELAY_AI_MAX_OUTPUT_TOKENS: "2048" };
   const backend = path.join(root, "backend");
   let server;
   let context;
@@ -149,6 +183,7 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
       server.kill();
       await stopped;
     }
+    await new Promise((resolve) => fixtureProvider.close(resolve));
     await fs.rm(temp, { recursive: true, force: true });
   });
 
@@ -330,8 +365,8 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
     assert.equal(saved.transcript.messages[1].complete, true);
     assert.equal(await ai.locator("main").evaluate((node) => node.scrollTop), initialScroll);
     assert.equal(saved.scrollRestored, true);
-    assert.equal(await panel.getByRole("radio", { name: /Raw/ }).isChecked(), true);
-    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isDisabled(), true);
+    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isChecked(), true);
+    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isEnabled(), true);
     await getScreenshot(panel, "08-extraction-results");
     await panel.getByText("Full transcript", { exact: true }).click();
     assert.equal(await panel.getByRole("button", { name: "Prepare raw context" }).isEnabled(), true);
@@ -384,6 +419,7 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
     await getScreenshot(panel, "12-partial-coverage");
     await panel.getByRole("checkbox", { name: "Continue with a partial transcript" }).check();
     assert.equal(await panel.getByRole("radio", { name: /Raw/ }).isEnabled(), true);
+    await panel.getByText("Full transcript", { exact: true }).click();
     assert.equal(await panel.getByRole("button", { name: "Prepare raw context" }).isEnabled(), true);
     const retained = await run();
     await panel.getByRole("button", { name: "Prepare raw context" }).click();
@@ -462,6 +498,7 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
     await detected();
     await extract().click();
     await heading("Prepare your context.").waitFor();
+    await panel.getByText("Full transcript", { exact: true }).click();
     for (const width of [280, 320, 360, 400, 500]) {
       await panel.setViewportSize({ width, height: 430 });
       const layout = await panel.evaluate(() => {
@@ -519,6 +556,7 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
     const original = await run();
     const acknowledge = panel.locator("#partial-confirm");
     if (await acknowledge.isVisible()) await acknowledge.check();
+    await panel.getByText("Full transcript", { exact: true }).click();
     if (shot) await p02Shot(panel, shot);
     await panel.getByRole("button", { name: "Prepare raw context" }).click();
     await heading("Ready to continue.").waitFor();
@@ -742,6 +780,111 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
     assert.equal(usage.trim().split(/\r?\n/).at(-1), "0");
   });
 
+  await t.test("AI generation, cancellation, retries, edited preview and saved history", async (scenario) => {
+    scenario.after(cleanupTransferFixture);
+    async function extractFor(target, source = "chatgpt") {
+      await ai.goto(sites[source]);
+      await ai.bringToFront();
+      await detected();
+      await panel.locator("#destination").click();
+      await panel.getByRole("option", { name: target, exact: true }).click();
+      await extract().click();
+      await heading("Prepare your context.").waitFor();
+    }
+    const choose = (mode) => panel.locator(".mode-card").getByText(mode, { exact: true }).click();
+    const generate = () => panel.getByRole("button", { name: "Generate context" }).click();
+    const previewText = () => panel.locator("#preview-text").textContent();
+    const changeMode = () => panel.getByRole("button", { name: "Change mode" }).click();
+    await panel.setViewportSize({ width: 360, height: 720 });
+    await extractFor("Claude");
+    const retained = await run();
+    const initialScroll = await ai.locator("main").evaluate((node) => node.scrollTop);
+    await p03Shot(panel, "01-modes");
+    assert.equal(providerCalls.length, 0, "Raw regression must never reach the provider");
+    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isChecked(), true);
+    nextProviderResult = "slow";
+    await generate();
+    await heading("Preparing your context.").waitFor();
+    await waitFor(() => providerCalls.length === 1, "Django did not reach the fixture provider");
+    await p03Shot(panel, "02-generation");
+    await panel.getByRole("button", { name: "Cancel generation" }).click();
+    await panel.getByText(/provider may already have processed/).waitFor();
+    await choose("Minimal");
+    nextProviderResult = "limited";
+    await generate();
+    await panel.getByText(/rate or quota limit/).waitFor();
+    await p03Shot(panel, "03-generation-error");
+    await generate();
+    await heading("Ready to continue.").waitFor();
+    assert.match(await previewText(), /Use SQLite\. Run the pending check\./);
+    await changeMode();
+    await choose("Detailed");
+    await generate();
+    await heading("Ready to continue.").waitFor();
+    assert.match(await previewText(), /Tests are pending/);
+    await changeMode();
+    await choose("Balanced");
+    await generate();
+    await heading("Ready to continue.").waitFor();
+    assert.match(await previewText(), /Keep SQLite and the existing Unicode output/);
+    assert.equal((await run()).id, retained.id);
+    assert.deepEqual((await run()).transcript, retained.transcript);
+    assert.equal(await ai.locator("main").evaluate((node) => node.scrollTop), initialScroll);
+    assert.equal(providerCalls.length, 5);
+    assert.match(providerCalls[0].messages[1].content, /password=\[REDACTED\]/);
+    assert.doesNotMatch(providerCalls[0].messages[1].content, /fixture-only-secret/);
+    for (const width of [280, 320, 360, 400, 500]) {
+      await panel.setViewportSize({ width, height: 720 });
+      assert.equal(await visibleLayout(), true, `AI preview at ${width}px`);
+      await p03Shot(panel, `04-preview-${width}px`);
+    }
+    await panel.setViewportSize({ width: 360, height: 720 });
+    await panel.getByRole("button", { name: "Edit context" }).click();
+    const edit = "## Approved\n\n日本語\n\n`check`\n\n" + "long ".repeat(600) + "\npassword=secret-in-edit";
+    await panel.locator("#edit-text").fill(edit);
+    await p03Shot(panel, "05-editor");
+    await panel.getByRole("button", { name: "Done" }).click();
+    const approved = edit.replace("secret-in-edit", "[REDACTED]");
+    assert.match(await panel.locator("#preview-reduction").textContent(), /^-/);
+    await changeMode();
+    await choose("Balanced");
+    await generate();
+    await heading("Ready to continue.").waitFor();
+    assert.equal(await previewText(), approved);
+    assert.equal(providerCalls.length, 5);
+    await worker.evaluate(() => { globalThis.fixtureSaveBlocked = true; });
+    const target = await beginDestination("Claude", "delayed");
+    await heading("Moving your context.").waitFor();
+    await p03Shot(panel, "06-transfer");
+    await heading("Couldn’t save your history.").waitFor();
+    await p03Shot(panel, "07-transfer-error");
+    await worker.evaluate(() => { globalThis.fixtureSaveBlocked = false; });
+    await panel.getByRole("button", { name: "Retry save" }).click();
+    await heading("You’re all set.").waitFor();
+    await p03Shot(panel, "08-complete");
+    assert.match(await panel.locator("#complete-summary").innerText(), /Balanced/);
+    assert.deepEqual(await target.evaluate(() => [window.inputCount, window.submissions]), [1, 0]);
+    assert.equal(providerCalls.length, 5);
+    const id = (await run()).workflow.savedId;
+    const history = await context.request.get(website + `/summaries/${id}/download/md/`);
+    assert.equal(await history.text(), approved);
+    await restart(target);
+
+    for (const [source, destination] of [
+      ["chatgpt", "Gemini"], ["claude", "ChatGPT"], ["claude", "Gemini"],
+      ["gemini", "ChatGPT"], ["gemini", "Claude"]
+    ]) {
+      await extractFor(destination, source);
+      await choose("Minimal");
+      await generate();
+      await heading("Ready to continue.").waitFor();
+      const tab = await beginDestination(destination);
+      await heading("You’re all set.").waitFor();
+      assert.deepEqual(await tab.evaluate(() => [window.inputCount, window.submissions]), [1, 0]);
+      await restart(tab);
+    }
+  });
+
   await t.test("expired sessions return to onboarding and clear temporary extraction", async () => {
     execFileSync(python, ["-c", django, "manage.py", "shell", "-c",
       "from accounts.models import ExtensionSession; from django.utils import timezone; ExtensionSession.objects.update(expires_at=timezone.now())"
@@ -750,7 +893,7 @@ test("P01 and P02 unpacked extension with real Django in disposable Chrome", { t
     assert.equal(await run(), undefined);
     assert.deepEqual(await toolbar(), { popup: base + "popup.html", opensPanel: false });
     await getScreenshot(panel, "18-session-expired");
-    assert.ok(appCalls.every((url) => /\/(start|redeem|session|history)\/$/.test(url)), appCalls.join(", "));
+    assert.ok(appCalls.every((url) => /\/(start|redeem|session|generate|history)\/$/.test(url)), appCalls.join(", "));
     assert.deepEqual(errors, []);
   });
 });

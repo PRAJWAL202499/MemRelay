@@ -1,6 +1,7 @@
 import { $, icon, platformIcon, platforms, request, text } from "./ui.js";
 import { renderTransfer } from "./transfer-ui.js";
 import { sanitizeText } from "./raw.js";
+import { extensionRequest } from "./api.js";
 
 const descriptions = {
   extractor_missing: "The conversation extractor did not load. Refresh the AI tab and try again.",
@@ -17,14 +18,18 @@ const descriptions = {
   start_failed: "Chrome could not start the extractor. Refresh the conversation and retry.",
   interrupted: "The conversation tab or the extraction connection was interrupted. Refresh the tab and retry.",
   retention_failed: "Chrome’s temporary storage could not hold this context. Try a shorter conversation or edit.",
-  session_required: "Reconnect to MemRelay before extracting.",
   worker_request: "MemRelay could not complete the request. Try again.",
   workflow_active: "Finish or discard the prepared context in its original browser window.",
   workflow_ended: "This context expired. Extract the conversation again.",
   partial_required: "Confirm that the transcript is partial before preparing it.",
   empty_context: "Enter some context before finishing your edits.",
   transfer_active: "This transfer is already in progress.",
-  session_required: "Reconnect to MemRelay to continue."
+  session_required: "Reconnect to MemRelay to continue.",
+  generation_interrupted: "Generation was interrupted. You can retry or choose Raw. The provider may already have processed the request.",
+  generation_cancelled: "Generation cancelled. The provider may already have processed the request.",
+  generation_network: "Couldn’t reach MemRelay. Check that Django is running, then retry or choose Raw.",
+  generation_timeout: "Generation timed out. Retry with a shorter mode or choose Raw. The provider may already have processed the request.",
+  invalid_provider_response: "No usable handover was returned. Retry or choose Raw."
 };
 const stages = {
   detecting: "Detecting conversation",
@@ -65,6 +70,9 @@ let reviewing = false;
 let editTimer;
 let editNotice = false;
 let dirtyEdit = false;
+let generation;
+const modeName = (mode = "raw") => mode[0].toUpperCase() + mode.slice(1);
+const selectedMode = () => document.querySelector('input[name="mode"]:checked').value;
 
 function show(next) {
   if (screen === next) return;
@@ -202,6 +210,7 @@ function renderResults() {
     resultsRun = id;
     $("partial-confirm").checked = Boolean(workflow);
     text("prepare-error", "");
+    selectMode(workflow?.mode ?? "balanced");
   }
   $("coverage").dataset.coverage = coverage.status;
   text("coverage", coverageLabels[coverage.status]);
@@ -230,11 +239,23 @@ function renderMode() {
   const blocked = run?.coverage?.status === "partial" && !$("partial-confirm").checked;
   $("modes").disabled = blocked;
   $("prepare").disabled = blocked || reviewing;
+  const raw = selectedMode() === "raw";
+  text("prepare-label", raw ? "Prepare raw context" : "Generate context");
+  $("prepare-icon").setAttribute("href", `assets/ui.svg#${raw ? "arrow" : "sparkle"}`);
+  text("prepare-note", raw ? "Full extracted transcript. No AI request." : "Uses your configured AI provider.");
+}
+
+function selectMode(mode) {
+  document.querySelector(`input[name="mode"][value="${mode}"]`).checked = true;
 }
 
 function setWorkflow(next, nextRun) {
   if (next?.textVersion && workflow?.textVersion === next.textVersion && !("text" in next)) next.text = workflow.text;
   workflow = next;
+  if (generation && generation.ticket !== next?.ticket) {
+    generation.controller.abort();
+    generation = undefined;
+  }
   if (nextRun) run = nextRun;
   if (!workflow?.text) {
     clearTimeout(editTimer);
@@ -248,10 +269,28 @@ function setWorkflow(next, nextRun) {
 function renderWorkflow() {
   const entering = screen !== workflow.phase;
   show(workflow.phase);
-  if (workflow.phase === "results") renderResults();
+  if (workflow.phase === "results") {
+    if (entering && workflow.mode) selectMode(workflow.mode);
+    renderResults();
+    if (entering) text("prepare-error", workflow.generationDetail ?? descriptions[workflow.generationError] ?? "");
+  }
+  if (workflow.phase === "generating") {
+    text("generation-mode", modeName(workflow.mode));
+    text("generation-step", generation?.submitted ? `Generating ${workflow.mode} context` : "Preparing AI request");
+    text("generation-status", generation?.submitted ? "Waiting for AI response" : "Waiting to submit");
+  }
   if (workflow.phase === "preview") {
-    text("preview-count", numeric.format(run.stats.total));
+    const ai = Boolean(workflow.generation);
+    text("preview-mode", modeName(workflow.mode));
+    text("preview-original-label", ai ? "Original, est." : "Messages");
+    text("preview-prepared-label", ai ? "Prepared, est." : "Est. tokens");
+    text("preview-reduction-label", ai ? "Reduction" : "Mode");
+    text("preview-count", ai ? compact.format(workflow.original).toLowerCase() : numeric.format(run.stats.total));
     text("preview-tokens", compact.format(workflow.tokens).toLowerCase());
+    $("preview-count").title = ai ? `${numeric.format(workflow.original)} estimated tokens` : "";
+    $("preview-tokens").title = `${numeric.format(workflow.tokens)} estimated tokens`;
+    const reduction = workflow.original ? (1 - workflow.tokens / workflow.original) * 100 : null;
+    text("preview-reduction", ai ? (reduction === null ? "—" : `${numeric.format(Math.round(reduction * 10) / 10)}%`) : "Raw");
     text("preview-text", workflow.text);
     const notices = [];
     if (run.coverage.status === "partial") notices.push("Partial transcript.");
@@ -264,6 +303,8 @@ function renderWorkflow() {
     $("change-mode").disabled = reviewing;
     $("preview-back").disabled = reviewing;
     $("confirm-transfer").disabled = reviewing;
+    $("confirm-copy").hidden = run.destination === "copy";
+    $("confirm-copy").disabled = reviewing;
   }
   if (workflow.phase === "editor") {
     if (entering) {
@@ -431,7 +472,7 @@ async function cancelExtraction() {
 
 async function returnHome() {
   if (workflow) {
-    await review("prepare");
+    if (window.confirm("Discard this extraction and any prepared contexts?")) await review("discard");
     return;
   }
   dismissedRun = run?.id;
@@ -443,7 +484,11 @@ async function review(action) {
   if (reviewing || !run) return;
   const previous = screen;
   const payload = { windowId, runId: run.id, action };
-  if (action === "prepare") payload.acceptPartial = $("partial-confirm").checked;
+  if (action === "prepare") {
+    payload.acceptPartial = $("partial-confirm").checked;
+    payload.mode = selectedMode();
+    text("prepare-error", "");
+  }
   if (["done", "cancel"].includes(action)) clearTimeout(editTimer);
   if (action === "done") {
     payload.text = sanitizeText($("edit-text").value);
@@ -458,6 +503,7 @@ async function review(action) {
   if (response.ok) {
     focusOnNextScreen = true;
     setWorkflow(response.workflow, response.run);
+    if (response.generationInput) void generate(response.generationInput, payload.runId, workflow.ticket);
     if (action === "discard") {
       run = null;
       source = { state: "loading" };
@@ -472,6 +518,53 @@ async function review(action) {
   if (!response.ok) {
     const notice = previous === "editor" ? "editor-error" : previous === "preview" ? "preview-notice" : "prepare-error";
     text(notice, descriptions[response.code] ?? descriptions.worker_request);
+  }
+}
+
+async function finishGeneration(job, result) {
+  if (generation !== job) return;
+  generation = undefined;
+  const response = await request("generation:finish", { windowId, runId: job.runId, ticket: job.ticket, result });
+  if (response.ok && workflow?.ticket === job.ticket) {
+    readVersion += 1;
+    focusOnNextScreen = true;
+    setWorkflow(response.workflow, response.run);
+    updateScreen();
+  }
+  void refresh(true);
+}
+
+async function generate(input, runId, ticket) {
+  const job = { runId, ticket, controller: new AbortController() };
+  generation = job;
+  let result;
+  try {
+    const { credential } = await chrome.storage.local.get("credential");
+    if (!credential) return await finishGeneration(job, { error: "session_required" });
+    const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(125_000)]);
+    job.submitted = true;
+    if (workflow?.ticket === ticket) renderWorkflow();
+    const response = await extensionRequest("generate", { method: "POST", token: credential, body: input, signal });
+    result = response.status === 200 ? response.data : [401, 403].includes(response.status) ?
+      { error: "session_required" } : {
+        error: "invalid_provider_response",
+        detail: typeof response.data?.detail === "string" ? response.data.detail : undefined
+      };
+  } catch (error) {
+    result = { error: error.name === "TimeoutError" ? "generation_timeout" : "generation_network" };
+  }
+  await finishGeneration(job, result);
+}
+
+function cancelGeneration() {
+  if (generation) {
+    const job = generation;
+    job.controller.abort();
+    return finishGeneration(job, { error: "generation_cancelled" });
+  }
+  if (workflow?.phase === "generating") {
+    generation = { ticket: workflow.ticket, runId: run.id };
+    return finishGeneration(generation, { error: "generation_cancelled" });
   }
 }
 
@@ -530,6 +623,8 @@ $("modes").addEventListener("change", renderMode);
 $("partial-confirm").addEventListener("change", renderMode);
 $("prepare").addEventListener("click", () => review("prepare"));
 $("discard-context").addEventListener("click", () => review("discard"));
+$("cancel-generation").addEventListener("click", cancelGeneration);
+$("generation-back").addEventListener("click", cancelGeneration);
 $("edit-context").addEventListener("click", () => review("editor"));
 $("change-mode").addEventListener("click", () => review("results"));
 $("preview-back").addEventListener("click", () => review("results"));
@@ -542,6 +637,7 @@ $("edit-text").addEventListener("input", () => {
   editTimer = setTimeout(retainEdit, 250);
 });
 $("confirm-transfer").addEventListener("click", () => transferCommand("raw:confirm"));
+$("confirm-copy").addEventListener("click", () => transferCommand("raw:confirm", "copy"));
 $("copy-fallback").addEventListener("click", () => transferCommand("raw:retry", "copy"));
 $("retry-insert").addEventListener("click", () => transferCommand("raw:retry", "insert"));
 $("retry-save").addEventListener("click", () => transferCommand("raw:retry", "save"));
@@ -575,6 +671,7 @@ void chrome.windows.getCurrent().then((window) => {
 const poll = setInterval(() => void refresh(), 850);
 window.addEventListener("pagehide", () => {
   retainEdit();
+  if (generation) void cancelGeneration();
   clearInterval(poll);
   clearTimeout(highlightTimer);
   chrome.tabs.onActivated.removeListener(onTabActivated);

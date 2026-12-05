@@ -1,5 +1,5 @@
 import { authState, cachedAuth, checkWebsiteTab, startAuth } from "./auth.js";
-import { cancelRun, cleanRuns, prepareRun, receiveRunEvent, reviewRun, runForSource, startRun,
+import { cancelRun, cleanRuns, finishGeneration, prepareRun, receiveRunEvent, reviewRun, runForSource, startRun,
   tabChanged, windowClosed, workflowForWindow } from "./runs.js";
 import { identifySource, platformFor } from "./source.js";
 import { confirmTransfer, recordClipboard, recoverTransfer, retryTransfer } from "./transfer.js";
@@ -39,8 +39,11 @@ async function pageRequest(message) {
     return { auth, source, run, highlight: highlight?.windowId === message.windowId ? highlight.at : null };
   }
   if (["connected", "offline"].includes(auth.phase)) {
+    if (message.type === "generation:finish") {
+      return finishGeneration(message.windowId, message.runId, message.ticket, message.result);
+    }
     if (message.type === "raw:review") return reviewRun(message.windowId, message.runId, message.action, message.text, message.modified);
-    if (message.type === "raw:confirm") return confirmTransfer(message.windowId, message.runId);
+    if (message.type === "raw:confirm") return confirmTransfer(message.windowId, message.runId, message.action);
     if (message.type === "raw:retry") return retryTransfer(message.windowId, message.runId, message.action);
     if (message.type === "raw:clipboard") {
       return recordClipboard(message.windowId, message.runId, message.ticket, message.success === true);
@@ -49,7 +52,7 @@ async function pageRequest(message) {
   if (auth.phase !== "connected") return { ok: false, code: "session_required" };
   if (message.type === "extract:start") return startRun(message.windowId, message.source, message.destination);
   if (message.type === "extract:cancel") return cancelRun(message.runId);
-  if (message.type === "raw:prepare") return prepareRun(message.windowId, message.runId, message.acceptPartial);
+  if (message.type === "raw:prepare") return prepareRun(message.windowId, message.runId, message.acceptPartial, message.mode);
   return { ok: false, code: "unknown_request" };
 }
 

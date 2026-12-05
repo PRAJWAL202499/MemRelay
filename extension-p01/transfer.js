@@ -15,6 +15,7 @@ function finishIfSettled(run) {
     delete draft.text;
     delete draft.textVersion;
     delete run.transcript;
+    delete run.contexts;
   } else {
     draft.phase = "transfer-error";
   }
@@ -39,9 +40,10 @@ function scheduleSave(windowId, id) {
   launch(windowId, id, "history", saveHistory);
 }
 
-export async function confirmTransfer(windowId, id) {
+export async function confirmTransfer(windowId, id, action) {
   const result = await updateWorkflow(windowId, id, (run, commit) => {
     if (run.workflow.phase !== "preview") return { ok: false, code: "transfer_active" };
+    if (action === "copy") run.destination = "copy";
     const copy = run.destination === "copy";
     Object.assign(run.workflow, {
       phase: "transfer", history: "saving", channel: copy ? "clipboard" : "opening",
@@ -137,16 +139,17 @@ async function saveHistory(windowId, id) {
     const { run } = await updateWorkflow(windowId, id, (current) => ({ run: current }));
     if (run?.workflow.history !== "saving" || !run.transcript) return;
     const draft = run.workflow;
-    messages ??= await historyMessages(run.transcript.messages);
+    const mode = draft.mode ?? "raw";
+    if (mode === "raw") messages ??= await historyMessages(run.transcript.messages);
     const reported = historyKey(draft);
     const response = await extensionRequest("history", {
       method: "POST", token: credential,
       body: {
         source: run.source.platform, source_id: run.source.id, title: draft.title,
-        mode: "raw", destination: run.destination, coverage: run.coverage.status,
+        mode, destination: run.destination, coverage: run.coverage.status,
         outcome: draft.outcome, clipboard_copied: draft.clipboardCopied, operation_id: id,
-        message_count: run.stats.total, original_token_estimate: run.stats.tokens,
-        text: draft.text, messages
+        message_count: run.stats.total, original_token_estimate: draft.original ?? run.stats.tokens,
+        text: draft.text, ...(mode === "raw" ? { messages } : { generation: draft.generation })
       }
     });
     if (response.status !== 200 || !Number.isInteger(response.data?.id)) {

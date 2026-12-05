@@ -24,6 +24,10 @@ async function save(run) {
 
 async function read() {
   const { extractionRun: run } = await session.get("extractionRun");
+  if (run?.workflow?.phase === "generating" && Date.now() >= run.workflow.generationDeadline) {
+    run.workflow = { phase: "results", mode: run.workflow.mode, generationError: "generation_interrupted" };
+    await save(run);
+  }
   if (!run || Date.now() < run.expiresAt) return run;
   if (run.status === "running") {
     await contentMessage(run.source.tabId, { type: "content:cancel", runId: run.id }).catch(() => {});
@@ -165,7 +169,7 @@ export const updateWorkflow = (windowId, id, update) => serialize(async () => {
   });
 });
 
-export const prepareRun = (windowId, id, acceptPartial) => serialize(async () => {
+export const prepareRun = (windowId, id, acceptPartial, mode = "raw") => serialize(async () => {
   const run = await read();
   if (run?.id !== id || run.windowId !== windowId || run.status !== "ready") {
     return { ok: false, code: "workflow_ended" };
@@ -176,20 +180,52 @@ export const prepareRun = (windowId, id, acceptPartial) => serialize(async () =>
   if (run.coverage.status === "partial" && acceptPartial !== true) {
     return { ok: false, code: "partial_required" };
   }
-  if (!run.workflow) {
+  if (!["raw", "detailed", "balanced", "minimal"].includes(mode)) return { ok: false, code: "worker_request" };
+  const cached = run.contexts?.[mode];
+  let generationInput;
+  if (cached) {
+    run.workflow = cached;
+    delete run.contexts[mode];
+  } else if (mode === "raw") {
     const text = prepareRaw(run.transcript);
-    run.workflow = { phase: "preview", title: run.transcript.title || "Untitled conversation",
+    run.workflow = { phase: "preview", mode, title: run.transcript.title || "Untitled conversation",
       text, tokens: estimate(text), textVersion: crypto.randomUUID() };
+  } else {
+    run.workflow = { phase: "generating", mode, ticket: crypto.randomUUID(), generationDeadline: Date.now() + 135_000 };
+    generationInput = {
+      source: run.source.platform, source_id: run.source.id, title: sanitizeText(run.transcript.title || ""),
+      mode, coverage: run.coverage.status,
+      messages: run.transcript.messages.map(({ role, content }) => ({ role, content: sanitizeText(content) }))
+    };
   }
-  run.workflow.phase = "preview";
   run.expiresAt = expiry();
   try {
     await save(run);
   } catch {
     return { ok: false, code: "retention_failed" };
   }
-  return { ok: true, ...workflowView(run) };
+  return { ok: true, ...workflowView(run), generationInput };
 });
+
+export const finishGeneration = (windowId, id, ticket, result) => updateWorkflow(windowId, id, (run, commit) => {
+  const active = run.workflow;
+  if (active.phase !== "generating" || active.ticket !== ticket) return { ok: false, code: "workflow_ended" };
+  const { text, generation, original_token_estimate: original } = result ?? {};
+  if (typeof text === "string" && text.trim() && typeof generation === "string" && Number.isInteger(original)) {
+    const sanitized = sanitizeText(text);
+    run.workflow = {
+      phase: "preview", mode: active.mode, title: run.transcript.title || "Untitled conversation",
+      text: sanitized, textVersion: crypto.randomUUID(), generation, original,
+      tokens: estimateAI(sanitized), redacted: text !== sanitized
+    };
+  } else {
+    run.workflow = { phase: "results", mode: active.mode, generationError: result?.error || "invalid_provider_response",
+      generationDetail: typeof result?.detail === "string" ? result.detail.slice(0, 400) : undefined };
+  }
+  return commit();
+});
+
+const estimateAI = (text) => Math.ceil(new TextEncoder().encode(text).length / 3);
 
 export const reviewRun = (windowId, id, action, text, modified) => updateWorkflow(windowId, id, async (run, commit) => {
   const draft = run.workflow;
@@ -197,7 +233,11 @@ export const reviewRun = (windowId, id, action, text, modified) => updateWorkflo
     await session.remove("extractionRun");
     return { ok: true };
   }
-  if (draft.phase === "preview" && ["editor", "results"].includes(action)) {
+  if (draft.phase === "preview" && action === "results") {
+    const mode = draft.mode ?? "raw";
+    (run.contexts ??= {})[mode] = draft;
+    run.workflow = { phase: "results", mode };
+  } else if (draft.phase === "preview" && action === "editor") {
     draft.phase = action;
   } else if (draft.phase === "editor" && action === "draft" && typeof text === "string") {
     const sanitized = sanitizeText(text);
@@ -209,7 +249,7 @@ export const reviewRun = (windowId, id, action, text, modified) => updateWorkflo
       const result = reviewEdit(text);
       if (!result.ok) return result;
       Object.assign(draft, { text: result.text, redacted: result.redacted || modified === true,
-        tokens: estimate(result.text), textVersion: crypto.randomUUID() });
+        tokens: (draft.generation ? estimateAI : estimate)(result.text), textVersion: crypto.randomUUID() });
     }
     delete draft.editText;
     delete draft.editRedacted;
@@ -234,6 +274,12 @@ export const clearRuns = () => serialize(async () => {
 
 export const tabChanged = (tabId, url) => serialize(async () => {
   const run = await read();
+  if (run?.workflow?.phase === "generating" && run.source.tabId === tabId &&
+      (!url || new URL(url).pathname !== run.source.path)) {
+    run.workflow = { phase: "results", mode: run.workflow.mode, generationError: "source_changed" };
+    await save(run);
+    return;
+  }
   if (run?.workflow || run?.source.tabId !== tabId || (url && new URL(url).pathname === run.source.path)) return;
   if (run.status === "running") {
     await contentMessage(tabId, { type: "content:cancel", runId: run.id }).catch(() => {});

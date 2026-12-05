@@ -83,7 +83,8 @@ export function renderTransfer(draft, run, busy) {
   const channel = copy ? ["Clipboard", ...(draft.channel === "copied" ? ["Copied", "success"] : ["Copy failed", "error"])] :
     ["Composer", ...(draft.channel === "inserted" ? ["Inserted", "success"] :
       [draft.insertionCode === "insertion_unverified" ? "Unverified" : "Needs attention", "error"])];
-  const rows = [["Destination", platforms[destination], "", destination], ["Mode", "Raw"], history, channel];
+  const mode = draft.mode ?? "raw";
+  const rows = [["Destination", platforms[destination], "", destination], ["Mode", mode[0].toUpperCase() + mode.slice(1)], history, channel];
   if (run.coverage.status === "partial") rows.push(["Coverage", "Partial"]);
   if (!copy && draft.clipboardCopied) rows.push(["Clipboard", "Copied", "success"]);
   if (draft.phase === "complete") {

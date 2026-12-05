@@ -79,24 +79,41 @@
       <fieldset class="modes" id="modes">
         <legend class="field-label">Context mode</legend>
         <div class="mode-grid">
-          <label class="mode"><input type="radio" name="mode" value="raw" checked><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#document"/></svg><strong>Raw</strong><span>Full transcript</span></span></label>
-          <label class="mode"><input type="radio" name="mode" value="detailed" disabled><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#layers"/></svg><strong>Detailed</strong><span>Maximum context</span></span></label>
-          <label class="mode"><input type="radio" name="mode" value="balanced" disabled><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg><strong>Balanced</strong><span>Smart compression</span></span></label>
-          <label class="mode"><input type="radio" name="mode" value="minimal" disabled><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#minimal"/></svg><strong>Minimal</strong><span>Just the essentials</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="raw"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#document"/></svg><strong>Raw</strong><span>Full transcript</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="detailed"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#layers"/></svg><strong>Detailed</strong><span>Maximum context</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="balanced" checked><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg><strong>Balanced</strong><span>Smart compression</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="minimal"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#minimal"/></svg><strong>Minimal</strong><span>Just the essentials</span></span></label>
         </div>
       </fieldset>
-      <button class="button primary" id="prepare" aria-describedby="prepare-note" disabled>Prepare raw context <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
-      <p class="fine-print" id="prepare-note">Full extracted transcript. AI modes are coming later.</p>
+      <button class="button primary" id="prepare" aria-describedby="prepare-note" disabled><svg class="icon" aria-hidden="true"><use id="prepare-icon" href="assets/ui.svg#sparkle"/></svg><span id="prepare-label">Generate context</span></button>
+      <p class="fine-print" id="prepare-note"></p>
       <p class="notice" id="prepare-error" role="status"></p>
       <button class="button secondary" id="discard-context" hidden>Discard context</button>
     </section>
+    <section id="generating" hidden>
+      <div class="screen-bar"><button class="back" id="generation-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge" id="generation-mode"></span></div>
+      <div class="center-flow">
+        <div class="hero-icon glass"><span class="spinner" aria-hidden="true"></span></div>
+        <h1 tabindex="-1">Preparing your context.</h1>
+        <p class="intro">Preserving details from your conversation.</p>
+      </div>
+      <div class="glass transfer-card" role="status">
+        <ul class="transfer-steps">
+          <li><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#check"/></svg>Transcript prepared</li>
+          <li><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg><span id="generation-step"></span></li>
+        </ul>
+        <div class="progress-track" aria-hidden="true"></div>
+        <p class="fine-print" id="generation-status"></p>
+      </div>
+      <button class="button secondary" id="cancel-generation">Cancel generation</button>
+    </section>
     <section id="preview" hidden>
-      <div class="screen-bar"><button class="back" id="preview-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge">Raw</span></div>
+      <div class="screen-bar"><button class="back" id="preview-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge" id="preview-mode">Raw</span></div>
       <h1 tabindex="-1">Ready to continue.</h1>
       <dl class="glass stats">
-        <div><dt>Messages</dt><dd id="preview-count"></dd></div>
-        <div><dt>Est. tokens</dt><dd id="preview-tokens"></dd></div>
-        <div><dt>Mode</dt><dd>Raw</dd></div>
+        <div><dt id="preview-original-label">Messages</dt><dd id="preview-count"></dd></div>
+        <div><dt id="preview-prepared-label">Est. tokens</dt><dd id="preview-tokens"></dd></div>
+        <div><dt id="preview-reduction-label">Mode</dt><dd id="preview-reduction">Raw</dd></div>
       </dl>
       <div class="glass preview-card">
         <p id="preview-label">Context preview</p>
@@ -109,6 +126,7 @@
       </div>
       <button class="button primary" id="confirm-transfer"><span id="confirm-label">Continue</span> <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
       <p class="fine-print" id="confirm-note"></p>
+      <button class="button secondary" id="confirm-copy">Copy context</button>
     </section>
     <section id="editor" hidden>
       <div class="screen-bar"><button class="back" id="editor-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge">Editing</span></div>
