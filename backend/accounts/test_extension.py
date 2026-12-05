@@ -141,3 +141,55 @@ class ExtensionTests(TestCase):
         data["operation_id"] = str(uuid4())
         data["messages"].reverse()
         self.assertEqual(self.extension.post(url, data, format="json").status_code, 400)
+
+    def test_p02_saves_transcript_before_insertion_and_records_fallback_idempotently(self):
+        self.connect()
+        url = "/api/extension/history/"
+        data = {
+            "source": "gemini", "source_id": "fresh-raw", "title": "Fresh Raw", "mode": "raw",
+            "destination": "chatgpt", "outcome": "pending", "coverage": "partial", "message_count": 2,
+            "original_token_estimate": 20, "operation_id": str(uuid4()),
+            "text": "Edited 日本語\n\n```python\n  pass\n```\n", "clipboard_copied": False,
+            "messages": [
+                {"id": "native-user", "sequence": 1, "role": "user", "content": "password=[REDACTED]"},
+                {"id": "native-assistant", "sequence": 2, "role": "assistant", "content": "Original **reply**"},
+            ],
+        }
+        with patch("ai_engine.provider.request_completion") as provider:
+            self.assertEqual(self.extension.post(url, {**data, "messages": []}, format="json").status_code, 400)
+            first = self.extension.post(url, data, format="json")
+            self.assertEqual(first.status_code, 200, first.data)
+            self.assertEqual(first.data["outcome"], "pending")
+            for outcome, fallback in [("unverified", False), ("unverified", True), ("inserted", True), ("pending", False)]:
+                result = self.extension.post(url, {**data, "outcome": outcome, "clipboard_copied": fallback}, format="json")
+                self.assertEqual(result.status_code, 200, result.data)
+                self.assertEqual(result.data["id"], first.data["id"])
+            provider.assert_not_called()
+        summary = Summary.objects.get(pk=first.data["id"])
+        self.assertEqual(summary.summary_text, data["text"])
+        self.assertEqual(summary.coverage, "partial")
+        self.assertEqual(summary.destination, "chatgpt")
+        self.assertCountEqual(summary.transfers.values_list("destination", "outcome"),
+                              [("chatgpt", "inserted"), ("copy", "copied")])
+        self.assertEqual(summary.conversation.owner, self.owner)
+        detail_url = f"/conversations/{summary.conversation_id}/"
+        detail = self.browser.get(detail_url)
+        self.assertContains(detail, "password=[REDACTED]")
+        self.assertContains(detail, "Original **reply**")
+        self.assertNotContains(detail, "No messages yet")
+        self.assertEqual(summary.conversation.messages.count(), 2)
+        for suffix in ("txt", "md"):
+            response = self.browser.get(f"/summaries/{summary.pk}/download/{suffix}/")
+            self.assertEqual(b"".join(response.streaming_content).decode("utf-8"), data["text"])
+        self.browser.force_login(self.other)
+        self.assertEqual(self.browser.get(detail_url).status_code, 404)
+        self.assertEqual(self.browser.get(f"/summaries/{summary.pk}/download/md/").status_code, 404)
+        verifier = uuid4().hex * 2
+        challenge = sha256(verifier.encode()).hexdigest()
+        self.extension.post("/api/extension/start/", {"challenge": challenge}, format="json")
+        approval = f"/extension/authorize/{challenge}/"
+        self.browser.get(approval)
+        self.browser.post(approval, {"csrfmiddlewaretoken": self.browser.cookies["csrftoken"].value})
+        other = self.extension.post("/api/extension/redeem/", {"verifier": verifier}, format="json").data["token"]
+        self.extension.credentials(HTTP_AUTHORIZATION="Extension " + other)
+        self.assertEqual(self.extension.post(url, data, format="json").status_code, 404)

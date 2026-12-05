@@ -32,9 +32,11 @@ class GenerateSerializer(SourceSerializer):
     messages = ExtractedMessage(many=True, allow_empty=False, max_length=MAX_MESSAGES)
 
 
-class RawMessageSerializer(ExtractedMessage):
+class RawMessageSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=Message.Role.choices)
+    content = serializers.CharField(max_length=5_000_000, trim_whitespace=False)
     id = serializers.CharField(max_length=255, trim_whitespace=False)
-    sequence = serializers.IntegerField(min_value=1)
+    sequence = serializers.IntegerField(min_value=1, max_value=2**31 - 1)
 
 
 class SaveSerializer(SourceSerializer, SummaryEditSerializer):
@@ -44,13 +46,28 @@ class SaveSerializer(SourceSerializer, SummaryEditSerializer):
     coverage = serializers.ChoiceField(choices=Summary.Coverage.choices)
     message_count = serializers.IntegerField(min_value=1, max_value=1_000_000)
     original_token_estimate = serializers.IntegerField(min_value=0, max_value=2**31 - 1)
-    messages = RawMessageSerializer(many=True, required=False, allow_empty=False, max_length=MAX_MESSAGES)
+    messages = RawMessageSerializer(many=True, required=False, allow_empty=False, max_length=100_000)
+    clipboard_copied = serializers.BooleanField(required=False)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if isinstance(self.initial_data, dict) and self.initial_data.get("mode") == Summary.Mode.RAW:
+            fields["text"] = serializers.CharField(max_length=5_000_000, trim_whitespace=False)
+        return fields
 
     def validate(self, data):
-        if data["destination"] == data["source"] or (
-            (data["destination"] == "copy") != (data["outcome"] == TransferHistory.Outcome.COPIED)
-        ):
+        outcome = data["outcome"]
+        copy = data["destination"] == "copy"
+        raw_workflow = "clipboard_copied" in data
+        if data["destination"] == data["source"] or (copy and outcome not in (
+            TransferHistory.Outcome.PENDING, TransferHistory.Outcome.COPIED, TransferHistory.Outcome.FAILED,
+        )) or (not copy and outcome == TransferHistory.Outcome.COPIED):
             raise serializers.ValidationError("The destination and outcome do not match this transfer.")
+        if (raw_workflow or outcome == TransferHistory.Outcome.PENDING) and (
+            not raw_workflow or data["mode"] != Summary.Mode.RAW or "messages" not in data or
+            (copy and data["clipboard_copied"])
+        ):
+            raise serializers.ValidationError("Send the extracted messages and clipboard status for a Raw transfer.")
         if "messages" in data:
             rows = data["messages"]
             if data["mode"] != Summary.Mode.RAW or len(rows) != data["message_count"]:
@@ -59,7 +76,7 @@ class SaveSerializer(SourceSerializer, SummaryEditSerializer):
             positions = [row["sequence"] for row in rows]
             if len(ids) != len(rows) or positions != sorted(set(positions)):
                 raise serializers.ValidationError({"messages": "Messages must have unique IDs and be in chronological order."})
-            if sum(len(row["content"]) for row in rows) > MAX_TRANSCRIPT_CHARS:
+            if sum(len(row["content"]) for row in rows) > 5_000_000:
                 raise serializers.ValidationError({"messages": "The transcript exceeds the Raw history limit."})
         return data
 
@@ -105,11 +122,16 @@ def save(request):
                 data["source"], data["source_id"], data["mode"], data["text"],
             ):
                 return Response({"detail": "This transfer was previously saved with different context."}, status=409)
-            transfer = summary.transfers.get()
-            if transfer.outcome in (TransferHistory.Outcome.FAILED, TransferHistory.Outcome.UNVERIFIED) and (
-                data["outcome"] in (TransferHistory.Outcome.INSERTED, TransferHistory.Outcome.COPIED) or
-                (transfer.outcome == TransferHistory.Outcome.FAILED and data["outcome"] == TransferHistory.Outcome.UNVERIFIED)
-            ):
+            if "clipboard_copied" in data and summary.destination != data["destination"]:
+                return Response({"detail": "This transfer was previously saved for a different destination."}, status=409)
+            transfer = summary.transfers.filter(destination=summary.destination).order_by("pk").first()
+            if transfer is None:
+                return Response({"detail": "This transfer has no matching history entry."}, status=409)
+            progress = [
+                TransferHistory.Outcome.PENDING, TransferHistory.Outcome.FAILED,
+                TransferHistory.Outcome.UNVERIFIED, TransferHistory.Outcome.INSERTED, TransferHistory.Outcome.COPIED,
+            ]
+            if transfer.outcome not in progress[3:] and progress.index(data["outcome"]) > progress.index(transfer.outcome):
                 transfer.outcome = data["outcome"]
                 transfer.destination = data["destination"]
                 transfer.save(update_fields=["outcome", "destination"])
@@ -139,4 +161,6 @@ def save(request):
                 output_token_estimate=estimate_tokens(data["text"]),
             )
             transfer = summary.transfers.create(destination=data["destination"], outcome=data["outcome"])
+        if data.get("clipboard_copied"):
+            summary.transfers.get_or_create(destination="copy", outcome=TransferHistory.Outcome.COPIED)
     return Response({"id": summary.pk, "title": summary.title, "outcome": transfer.outcome})

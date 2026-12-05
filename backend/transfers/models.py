@@ -5,6 +5,7 @@ from conversations.models import Platform
 
 class TransferHistory(models.Model):
     class Outcome(models.TextChoices):
+        PENDING = "pending", "Awaiting transfer result"
         INSERTED = "inserted", "Inserted"
         COPIED = "copied", "Copied"
         UNVERIFIED = "unverified", "Insertion unverified"

@@ -19,7 +19,9 @@ class TransferSerializer(serializers.ModelSerializer):
 class TransferOutcomeSerializer(serializers.Serializer):
     summary_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     destination = serializers.ChoiceField(choices=Platform.choices)
-    outcome = serializers.ChoiceField(choices=TransferHistory.Outcome.choices)
+    outcome = serializers.ChoiceField(choices=[
+        choice for choice in TransferHistory.Outcome.choices if choice[0] != TransferHistory.Outcome.PENDING
+    ])
 
 
 @api_view(["POST"])
