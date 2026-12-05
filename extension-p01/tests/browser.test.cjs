@@ -858,12 +858,15 @@ test("Unpacked MemRelay with real Django in disposable Chrome", { timeout: 480_0
     await p03Shot(panel, "06-transfer");
     await heading("Couldn’t save your history.").waitFor();
     await p03Shot(panel, "07-transfer-error");
+    const inputEvents = await target.evaluate(() => window.inputCount);
+    assert.ok(inputEvents > 0);
     await worker.evaluate(() => { globalThis.fixtureSaveBlocked = false; });
     await panel.getByRole("button", { name: "Retry save" }).click();
     await heading("You’re all set.").waitFor();
     await p03Shot(panel, "08-complete");
     assert.match(await panel.locator("#complete-summary").innerText(), /Balanced/);
-    assert.deepEqual(await target.evaluate(() => [window.inputCount, window.submissions]), [1, 0]);
+    assert.deepEqual(await target.evaluate(() => [window.inputCount, window.submissions, window.appText]),
+      [inputEvents, 0, approved]);
     assert.equal(providerCalls.length, 5);
     const id = (await run()).workflow.savedId;
     const history = await context.request.get(website + `/summaries/${id}/download/md/`);
@@ -878,9 +881,11 @@ test("Unpacked MemRelay with real Django in disposable Chrome", { timeout: 480_0
       await choose("Minimal");
       await generate();
       await heading("Ready to continue.").waitFor();
+      const approvedText = await previewText();
       const tab = await beginDestination(destination);
       await heading("You’re all set.").waitFor();
-      assert.deepEqual(await tab.evaluate(() => [window.inputCount, window.submissions]), [1, 0]);
+      assert.ok(await tab.evaluate(() => window.inputCount > 0));
+      assert.deepEqual(await tab.evaluate(() => [window.submissions, window.appText]), [0, approvedText]);
       await restart(tab);
     }
   });
