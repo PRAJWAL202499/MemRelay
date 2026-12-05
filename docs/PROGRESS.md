@@ -1,5 +1,49 @@
 # MemRelay progress
 
+## P02 Raw context and cross-platform transfer
+
+The production extension now loads as **0.8.0** from [extension-p01](../extension-p01/). Raw preparation uses the redacted P01 extraction already in Chrome. The preview shows estimated tokens and requires explicit acknowledgment of partial coverage. Edits keep the original source messages intact, and **Done** returns the redacted draft for confirmation.
+
+Confirming transfer or copying saves the original messages and approved context separately. Earlier exports could omit the message array, creating a conversation with a title but leaving its message list empty. P02 always sends the ordered array to the existing history endpoint. Use **Conversations** to read those turns, **Summaries** to view, copy and download the approved handover, and **Transfer history** to see the outcome. Re-exporting a previously title-only conversation fills in its messages.
+
+The destination adapters use each site's new-chat editor and Send control. The worker checks progress for saving, opening, locating and inserting separately. A retry verifies an existing draft before making any edit, and a failed save can retry without touching the destination. Chrome may retain draft text even when the extension cannot verify insertion. Clipboard fallback keeps the original context available.
+
+Migration `transfers.0004` adds an awaiting-result state. Existing records remain available. Detailed, Balanced and Minimal remain disabled. Chrome’s session quota and site editor limits can affect very large handovers. Local redaction can miss secrets, and extraction coverage still depends on the history visible to the platform adapters.
+
+### Recovery checkpoints
+
+- `7e0f20b` captured the P01 working tree before P02 changes.
+- `004127c` added local Raw preparation, preview and editing.
+- `bccb6b2` added independent, idempotent Raw history persistence.
+- `5010738` connected the destination adapters, clipboard and recovery screens.
+
+### Automated verification
+
+| Check | Result |
+| --- | --- |
+| Django suite | 44 passed |
+| Django system check and migration drift | No issues or missing migrations. `transfers.0004` applied locally |
+| P01 and P02 Chrome suite | 14 passed. All six directions, exact multiline text, delayed and remounted composers, large drafts, clipboard, interrupted transfers and independent retries |
+| Raw preparation, content lifecycle, long extraction and prototype | 30 passed |
+| Provider usage | Zero external LLM requests in Raw tests. The browser fixture recorded zero provider usage rows |
+
+Chrome tests used synthetic site documents, a disposable Chrome profile and a separate Django SQLite database. They verified layout from 280 to 500 px. Signed-in AI-site acceptance remains a separate manual check.
+
+### Screenshots
+
+The screenshots show the packaged sidebar running in disposable Chrome with synthetic site fixtures. The available design reference is the [P02 overview](../design-reference/p02-overview.png). The working tree contained no interactive design preview or reference stylesheet.
+
+| Sidebar screen | Fixture capture |
+| --- | --- |
+| Raw mode | [360 px](p02-screenshots/01-raw.png) · [280 px](p02-screenshots/01-raw-narrow.png) |
+| Preview | [360 px](p02-screenshots/02-preview.png) · [500 px](p02-screenshots/02-preview-wide.png) |
+| Editing | [Edit context](p02-screenshots/03-editor.png) |
+| Progress | [Waiting for the destination composer](p02-screenshots/04-progress.png) |
+| Completion | [Saved and inserted](p02-screenshots/05-complete.png) |
+| Error | [Saved and insertion unverified](p02-screenshots/06-error.png) |
+
+See the [PowerShell commands and manual checklist](DEVELOPMENT.md).
+
 ## P01 production extension replacement
 
 MemRelay **0.7.0** loads from [extension-p01](../extension-p01/). It reuses the Django website and handoff, account preferences, and the standalone prototype extractor. The extension supports on-demand extraction for existing and newly created conversations once they have stable conversation URLs. Extracted text stays in temporary Chrome session storage. The context mode screen defaults to Balanced and the preparation action is disabled for this phase.
