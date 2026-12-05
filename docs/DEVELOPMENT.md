@@ -1,52 +1,77 @@
 # MemRelay development notes
 
-## Architecture
+## P01 production extension
 
-MemRelay uses one Django process and one central SQLite database in development. Django templates, HTML/CSS and vanilla JavaScript serve the website using Django sessions and CSRF protection. The future Chrome Manifest V3 extension will interact with ChatGPT, Claude and Gemini through their rendered pages. It will recognise new chats, require manual capture for unknown old chats, redact recognised secrets before upload or local retry and submit normalised messages to DRF using the separate token API.
+Run Django at `http://127.0.0.1:8000` and load `D:\MemRelay\extension-p01` using the [README](../README.md). After reloading the unpacked extension, refresh open source tabs so Chrome can replace their old content scripts. The previous 0.6.2 production code is recoverable from `.checkpoints/before-exact-recovery.bundle`, branch `before-exact-recovery`. The standalone [prototype](../prototype/README.md) remains independently loadable.
 
-On a future requested transfer, the backend will load the selected owned conversation, call one configurable external LLM when compression is requested and save the summary. The user will review the draft before the extension inserts it in the destination composer. The user sends it. The website already supports viewing, copying and downloading saved summaries, and staff can view actual usage and recorded status.
+- [popup.js](../extension-p01/popup.js), [auth.js](../extension-p01/auth.js) and [api.js](../extension-p01/api.js) start and redeem the existing Django website handoff. The toolbar popup measures 360 × 560 CSS pixels with 20 px of internal padding in all states. The worker keeps checking approval after the popup closes. Once Django validates the credential, the Chrome toolbar opens the native side panel. If the popup is still visible, **Open MemRelay** uses that click to open it. [Chrome sidePanel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
+- [worker.js](../extension-p01/worker.js) checks message senders and routes requests. [source.js](../extension-p01/source.js) checks the active tab before and after identification. It can inject the packaged scripts if Chrome reports a missing receiver. [content.js](../extension-p01/content.js) calls the prototype's `identify()` with the current URL pathname and looks for visible message containers. It distinguishes loading, empty, unsupported, stale and failed detection. Gemini account prefixes and query strings are supported.
+- [sidebar.js](../extension-p01/sidebar.js) shows the source and destination. [runs.js](../extension-p01/runs.js) matches the selected tab, document and chat before sending the explicit start request. The content script runs the [byte-identical prototype extractor](../extension-p01/extractor.js), reports stages and unique counts, and redacts recognized secrets before returning text to the worker. The worker sends counts and coverage to the sidebar.
+- [shortcut.js](../extension-p01/shortcut.js) mounts the floating button in Shadow DOM. The worker invokes Chrome's side panel API directly in the click handler to retain Chrome's user gesture, then signals a 1.5-second outline on **Continue with** when a source is ready. Signed-out clicks start website sign-in. Preference changes apply on the next site check, focus or refresh. Old content scripts remove their overlay and listeners when a replacement mounts or when Chrome invalidates the context.
 
-## Files and data model
+Chrome's extension-only session storage holds one active extraction or recent redacted result. It survives panel close and worker suspension. Switching tabs hides the result until the original source is active again. Changing the source route, closing its tab, starting another extraction, session expiry, extension reload or browser exit clears it. Finished results expire after roughly 30 minutes. Chrome caps session storage at 10 MB, so very large transcripts may fail to retain. [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage#property-session)
 
-- `backend/config/` contains settings, the root URL configuration and WSGI entry point. Settings load the root `.env`, configure SQLite and DRF, and enable Django sessions, CSRF, messages, template rendering and static files.
-- `backend/accounts/` uses Django's built-in `User` and DRF's built-in `Token`. The registration serializer validates credentials and uses `create_user()` to hash the password. Login calls Django `authenticate()`, which rejects inactive accounts, then retrieves or issues the user's token. Logout deletes the authenticated token.
-- `backend/conversations/models.py` stores owner-scoped conversations and their messages. The database enforces unique `(owner, platform, source_chat_id)` and `(conversation, source_message_id)` tuples. A message's source ID remains stable when its content or position changes.
-- `backend/summaries/models.py` stores generated or raw summary text, mode, estimated input/output tokens and optional destination. `backend/transfers/models.py` stores an outcome and timestamp for a summary's destination attempt.
-- `backend/dev_dashboard/models.py` stores AI request metadata with optional provider-reported token counts and conversation link. Deleting a conversation keeps the usage row and clears its chat link. Deleting a user removes their conversations, tokens and usage logs. Conversation deletion cascades through messages, summaries and transfers.
+P01 shows four context modes and disables context preparation, generation and transfer. It makes no calls to the generation, history or legacy capture endpoints. Estimated tokens use approximately four characters per token.
 
-## Request flow and important functions
+## Backend and data flow
 
-1. `config/urls.py` sends `/api/` requests to the accounts and conversations URL modules. DRF parses JSON and authenticates protected calls before the views run.
-2. Input serializers validate platform, capture signal, stable IDs, roles, sequence and size limits. Output serializers control which fields are returned and expand the ordered messages only on conversation detail.
-3. `conversation_lookup()` reads by authenticated owner, platform and external chat ID. `conversation_sync()` uses the same identity and requires a capture signal for creation. A retry reuses the record and only updates its title if supplied and changed.
-4. `message_sync()` validates the batch, resolves the owned conversation by integer ID, then bulk-upserts by stable message ID and updates the chat's activity timestamp in the same transaction. A saved-ID acknowledgement comes after the commit. SQLite's immediate transaction mode acquires the write lock before sync's initial read, so parallel writes do not both make decisions from the same pre-write snapshot.
-5. `conversation_list()` filters by owner. `conversation_detail()` resolves the ID within the same owner scope for reads and deletes. Ownership comes from the token even if a caller supplies extra fields.
+[accounts/extension.py](../backend/accounts/extension.py) binds a five-minute approval request to a browser-generated verifier. Django's registration and sign-in forms lead to a CSRF-protected approval page. Redeeming a request requires the verifier and consumes the approval once. The extension stores the resulting opaque credential in extension-only Chrome storage. Sign-out from the related website session, account deactivation or expiration invalidates it.
 
-## Website pages and rendering
+[summaries/on_demand.py](../backend/summaries/on_demand.py) validates AI input and calls the existing chunking, provider and handover rendering. AI credentials stay on the server. Raw formatting runs locally and makes no provider request. On confirmation, Raw history saves the approved text and upserts the ordered, redacted source messages separately, using native IDs where available. **Conversations** displays the extracted messages and **Summaries** displays approved text. Existing Raw records created before 0.6.1 can still be downloaded from **Summaries**. Re-export the source in Raw mode to populate its **Conversations** detail. AI-mode generation does not create source message rows.
 
-| Routes | Behavior |
+Django's website views are session- and owner-scoped. The **Summaries** page offers filter, copy, TXT/Markdown download and confirmation-based deletion. The **Account** page sets overlay visibility using a CSRF-protected form. Signed-in preference changes apply to open AI pages on refresh, focus or their next preference check.
+
+### Migrations
+
+| App | Change |
 | --- | --- |
-| `/`, `/register/`, `/login/`, `/logout/` | Public landing page and account forms. Django's `UserCreationForm` validates registration. `LoginView` creates a session and logout uses POST. |
-| `/dashboard/`, `/account/` | Owned counts, recent conversations and account/recording guidance. |
-| `/conversations/`, `/conversations/{id}/`, `/conversations/{id}/delete/` | Title search, platform filter, ordered transcript and deletion confirmation. |
-| `/summaries/`, `/summaries/{id}/`, `/summaries/{id}/download/{kind}/` | Saved-summary library, exact-text copy and attachment downloads for `txt` and `md`. |
-| `/transfers/` | Saved outcomes linked to their summaries. |
-| `/developer/`, `/admin/` | Staff usage dashboard and permission-controlled Django Admin user management. |
+| accounts 0001 | Extension approval, extension session and overlay preference tables |
+| summaries 0002 | Optional operation ID, source title snapshot, message count and coverage fields, plus Copy destination |
+| transfers 0002 | Copy destination |
+| transfers 0003 | Distinguish unverified insertion from failure |
 
-`website/views.py` reads SQLite through existing ORM models and passes the results to templates in `backend/templates/`. Pages extend `base.html` and use shared navigation, empty states and conversation rows. CSS and the clipboard script live in `backend/static/memrelay/`, served by Django's development server. User pages require a session and consult the owner on reads and writes. Conversation deletion shares `delete_owned_conversation()` with the API. That service deletes the owned record and its dependent rows in a transaction. Transcript and summary text use Django escaping, and the summary clipboard script reads the original text through Django's `json_script` filter. Downloads stream those same stored UTF-8 bytes.
+Existing users, conversations, messages, summaries and transfer rows are retained. The former DRF token login and saved-conversation compression remain available for legacy API clients.
 
-The dashboard's token reduction uses the summed original and output estimates from the user's non-raw summaries with positive original estimates. It shows **Not measured** when that baseline is missing. Repeated summaries may include estimates for the same conversation. The percentage describes saved summary records, rather than provider usage.
+### Developer access
 
-`dev_dashboard/views.py` checks the signed-in user's staff status and renders grouped ORM counts by owner, platform, transfer outcome and AI status. Token totals use values reported in logs, and average latency uses the recorded request durations. The latest AI status and timestamp come from the newest request log. The database check reflects the dashboard queries, and the backend status describes the current response. A query failure after authentication returns a 503 dashboard with usage totals omitted. Sync telemetry still reads **Not measured**. The developer template receives account fields and aggregate counts, with private conversation content excluded from its queries.
+Access is denied until MEMRELAY_DEVELOPER_USER_ID is set. Find the existing account ID in Django Admin or run this after substituting its exact username.
 
-## Setup, migrations and testing
+```powershell
+.\.venv\Scripts\python.exe backend/manage.py shell -c "from django.contrib.auth import get_user_model; print(get_user_model().objects.get(username='REPLACE_WITH_EXISTING_USERNAME').pk)"
+```
 
-Follow the [Windows setup](../README.md). Django runs the app and ORM, DRF handles serializers and token endpoints, and `python-dotenv` loads the local environment file. SQLite comes with Python.
+Put the returned numeric ID in the root .env and restart Django. The designated active account can open /developer/. Django Admin's existing permissions still govern the user management link. Extraction coverage counts are measured from saved records. Discarded and failed extractions are unavailable, as are legacy sync error counts. Private chats and provider secrets are absent from the metrics.
 
-Each model app has an initial migration in its `migrations/` folder. These files describe schema changes and belong in version control. `migrate` applies them and Django's built-in auth, session, content type and token migrations. After intentional model changes, run `backend/manage.py makemigrations` through the virtual environment, review the generated files and run `migrate` again.
+## Standalone extraction prototype
 
-The API tests use Django's isolated test database and DRF's API client with real token authentication. Run `test accounts conversations` for the API checks and `test website dev_dashboard` for the website checks. From inside `backend`, run `..\.venv\Scripts\python.exe manage.py test` for discovery across all apps.
+Chrome can also load D:\MemRelay\prototype separately. Open its toolbar popup, select **Extract conversation** and then **Download JSON**. No MemRelay account or backend is required. The download contains private transcript text. Use **Copy Diagnostics** when reporting a layout issue instead of sharing the transcript.
 
-## Remaining gaps
+The shared extractor first checks for matching, already-loaded ChatGPT state. Otherwise it reads the active DOM and collects overlapping windows during an upward and downward sweep, including reversed layouts. It preserves site IDs, falls back to indexed or capture-local IDs, and restores the scroll position using an anchor when older history shifts the page. **Complete** uses independently verified branch or row-count evidence. **Best effort** reached the edges with no verified count. **Partial** indicates missing or unstable coverage and requires confirmation. **Failed** means there is no usable transcript.
 
-The server depends on the future capture client for recording consent, new-chat evidence, secret redaction, pending uploads and suppression after deletion. AI generation, composer insertion and sync telemetry remain pending. The website sign-out ends the Django session. The token API uses its own login and logout. The HTML lists and JSON chat endpoints are unpaginated for the local demo. A sync creation signal is a client assertion, and message sync accepts the last successfully received version for each stable ID. Later capture code should retry with its latest redacted version.
+ChatGPT and Claude use overlapping scroll windows when older messages must load. Gemini uses the mounted DOM directly when there is no scrollable history and retains the prototype sweep for virtualized conversations. The prototype's 60-second limit still applies. Earlier live ChatGPT testing reached 156 messages and an estimated 51,934 tokens before timeout and alignment issues. The isolated 156-message regression fixture checks narrow window alignment. Cancellation restores the scroll position while the source conversation is open. A closed or replaced source viewport can no longer be restored.
+
+ChatGPT Writing Blocks may export as the word Writing. Interactive widgets, attachments, alternate branches, unrendered text and some hyperlink targets may be missing. Redaction catches common patterns and can miss secrets. A new chat becomes identifiable when its platform assigns a stable conversation URL. A refresh can resolve stale DOM left behind during site navigation.
+
+## Automated verification
+
+```powershell
+.\.venv\Scripts\python.exe backend/manage.py check
+.\.venv\Scripts\python.exe backend/manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe backend/manage.py test accounts conversations website dev_dashboard summaries transfers --verbosity 1
+$env:NODE_PATH = Join-Path (Get-Location) '.fixture-deps/node_modules'
+node --test prototype/tests/coverage.test.cjs prototype/tests/extractor.test.cjs
+node --test extension-p01/tests/lifecycle.test.cjs
+$env:MEMRELAY_P01_SCREENSHOTS = Join-Path (Get-Location) 'docs/p01-screenshots'
+node --test extension-p01/tests/browser.test.cjs
+```
+
+For a fresh setup, install Playwright with `npm install --prefix .fixture-deps --no-save playwright` and have Chrome installed. The browser suites use disposable Chrome profiles and synthetic AI pages. The P01 suite starts Django on a temporary loopback port with a fresh SQLite database. The screenshot variable is optional.
+
+## Manual acceptance on signed-in AI sites
+
+1. Load P01 in `chrome://extensions` and refresh the AI tabs. Click the toolbar icon to see the onboarding popup. Try **Sign in** or **Create account**, close the popup, and finish with **Connect extension** on the website. Click the toolbar icon again and confirm the native side panel opens.
+2. On each AI site, hover the shortcut, click it and check the silver **Continue with** outline. Toggle the preference under **Account** and focus or refresh the AI tab. Verify **Open dashboard** and the settings icon reach their website pages.
+3. Check an existing conversation and a newly started conversation on ChatGPT, Claude and Gemini. Confirm the active platform and title, including a Gemini link with query parameters. Switch chats and tabs and check the loading, unsupported and empty states. Choose a destination and confirm extraction starts only when clicked.
+4. Compare the totals, user and assistant counts, and coverage label with the conversation. Start from mid-scroll in a long thread. Cancel a second run and confirm the source returns to the same scroll position. Reopen the panel after a successful extraction and confirm it still shows the result.
+5. Inspect the Partial warning on an incomplete extraction if available. Confirm it enables mode selection only after acknowledgment. Verify Balanced is initially selected, Raw changes the action label and context actions stay disabled. Failures should offer Retry.
+6. Sign out on the MemRelay website or let the credential expire. The sidebar should return to sign-in and the toolbar should open onboarding again. Reload the extension and refresh an open AI tab. Check for a single working shortcut and a clean Chrome extension error log.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MemRelay</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <header class="header">
+    <div class="brand"><img src="assets/relay-48.png" alt=""><span>memrelay<span class="brand-dot">.</span></span></div>
+  </header>
+  <main class="popup-main">
+    <section id="welcome" hidden>
+      <div class="welcome-platforms" aria-label="ChatGPT, Claude and Gemini">
+        <span class="platform-tile"><img src="assets/chatgpt.svg" alt="ChatGPT"></span>
+        <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#relay"/></svg>
+        <span class="platform-tile"><img src="assets/claude.svg" alt="Claude"></span>
+        <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#relay"/></svg>
+        <span class="platform-tile"><img src="assets/gemini.svg" alt="Gemini"></span>
+      </div>
+      <h1 class="welcome-title">Switch AI.<br><span>Not conversations.</span></h1>
+      <p class="intro">Take your context with you.<br>Pick up exactly where you left off.</p>
+      <ol class="glass steps">
+        <li><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#document"/></svg>Capture your conversation</li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg>Prepare your context</li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#relay"/></svg>Continue with another AI</li>
+      </ol>
+      <button class="button primary" id="sign-in">Sign in <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+      <button class="button secondary" id="register">Create account</button>
+      <p class="fine-print"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#shield"/></svg>Your conversations are captured on demand.</p>
+    </section>
+    <section id="waiting" class="center-flow" hidden>
+      <div class="hero-icon glass"><span class="spinner" aria-hidden="true"></span></div>
+      <h1>Connecting your account.</h1>
+      <p class="intro">Complete your sign-in on the MemRelay website.</p>
+      <div class="glass waiting-card"><strong>Waiting for authentication</strong><p>You can safely close this popup.</p></div>
+      <button class="button secondary" id="return">Return to website <svg class="icon external" aria-hidden="true"><use href="assets/ui.svg#external"/></svg></button>
+    </section>
+    <section id="connected" class="center-flow" hidden>
+      <div class="hero-icon glass"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#check"/></svg></div>
+      <h1>You’re connected.</h1>
+      <button class="button primary" id="open">Open MemRelay <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+    </section>
+    <p class="notice" id="auth-notice" role="status"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MemRelay</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="sidebar.js"></script>
+</head>
+<body class="sidebar">
+  <header class="header">
+    <div class="brand"><img src="assets/relay-48.png" alt=""><span>memrelay<span class="brand-dot">.</span></span></div>
+    <a class="square-button" id="settings" href="http://127.0.0.1:8000/account/" target="_blank" rel="noopener" aria-label="Settings" title="Settings" hidden>
+      <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#settings"/></svg>
+    </a>
+  </header>
+  <main class="sidebar-main">
+    <section id="gate" class="center-flow">
+      <div class="hero-icon glass" id="gate-icon"><span class="spinner" aria-hidden="true"></span></div>
+      <h1 id="gate-title" tabindex="-1">Checking your connection.</h1>
+      <p class="intro" id="gate-description" role="status"></p>
+      <button class="button primary" id="gate-action" hidden>Sign in</button>
+    </section>
+    <section id="home" hidden>
+      <h1 tabindex="-1">Continue anywhere.</h1>
+      <p class="intro">Move your conversation, without starting over.</p>
+      <article class="glass source-card" id="source-card" aria-label="Current conversation">
+        <div class="source-row">
+          <span class="platform-tile source-icon" id="source-icon"></span>
+          <div class="source-name"><strong id="platform-name"></strong><span id="source-label"></span></div>
+          <span class="source-status" id="source-status" role="status"></span>
+        </div>
+        <p class="source-caption" id="source-caption">Current conversation</p>
+        <p class="conversation-title" id="conversation-title"></p>
+      </article>
+      <div id="destination-area">
+        <label class="field-label" id="destination-label" for="destination">Continue with</label>
+        <div class="select-wrap">
+          <button type="button" class="select-trigger" id="destination" aria-haspopup="listbox" aria-expanded="false"
+                  aria-controls="destination-choices" aria-labelledby="destination-label destination-value">
+            <span id="destination-value"></span>
+            <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#down"/></svg>
+          </button>
+          <div id="destination-choices" class="select-options glass" role="listbox" aria-labelledby="destination-label" hidden></div>
+        </div>
+      </div>
+      <button class="button primary" id="extract" disabled>Extract conversation <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+      <p class="fine-print">Nothing is collected until you choose to extract.</p>
+      <p class="notice" id="home-notice" role="status"></p>
+    </section>
+    <section id="progress" hidden>
+      <div class="screen-bar"><button type="button" class="back" id="progress-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge">Extraction</span></div>
+      <div class="center-flow">
+        <div class="hero-icon glass"><span class="spinner" aria-hidden="true"></span></div>
+        <h1 tabindex="-1">Reading your conversation.</h1>
+        <p class="intro" id="history-stage">Loading earlier messages when needed.</p>
+      </div>
+      <div class="glass progress-card" aria-live="polite" aria-atomic="true">
+        <strong id="message-count" class="message-count">0</strong>
+        <span>Unique messages found</span>
+        <div class="progress-track" aria-hidden="true"></div>
+        <p id="progress-stage">Detecting conversation</p>
+      </div>
+      <p class="fine-print">Your original scroll position will be restored.</p>
+      <button class="button secondary" id="cancel">Cancel extraction</button>
+    </section>
+    <section id="results" hidden>
+      <div class="screen-bar"><button class="back" id="results-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge" id="coverage"></span></div>
+      <h1 tabindex="-1">Prepare your context.</h1>
+      <dl class="glass stats">
+        <div><dt>Messages</dt><dd id="total"></dd></div>
+        <div><dt>Est. tokens</dt><dd id="tokens"></dd></div>
+        <div><dt>User / AI</dt><dd id="roles"></dd></div>
+      </dl>
+      <div class="coverage-note" id="coverage-note" hidden>
+        <p id="coverage-reason"></p>
+        <label id="accept-partial" hidden><input type="checkbox" id="partial-confirm"> Continue with a partial transcript</label>
+      </div>
+      <fieldset class="modes" id="modes">
+        <legend class="field-label">Context mode</legend>
+        <div class="mode-grid">
+          <label class="mode"><input type="radio" name="mode" value="raw"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#document"/></svg><strong>Raw</strong><span>Full transcript</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="detailed"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#layers"/></svg><strong>Detailed</strong><span>Maximum context</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="balanced" checked><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg><strong>Balanced</strong><span>Smart compression</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="minimal"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#minimal"/></svg><strong>Minimal</strong><span>Just the essentials</span></span></label>
+        </div>
+      </fieldset>
+      <button class="button primary" id="prepare" aria-describedby="prepare-note" disabled>Generate context</button>
+      <p class="fine-print" id="prepare-note">Context preparation and transfer will be available in a later phase.</p>
+    </section>
+    <section id="issue" hidden>
+      <div class="screen-bar"><button class="back" id="issue-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge" id="issue-badge"></span></div>
+      <div class="center-flow">
+        <div class="hero-icon glass"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#alert"/></svg></div>
+        <h1 id="issue-title" tabindex="-1"></h1>
+        <p class="intro" id="issue-description"></p>
+      </div>
+      <button class="button primary" id="retry">Retry extraction <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+    </section>
+  </main>
+  <footer class="footer" id="footer">
+    <a href="http://127.0.0.1:8000/dashboard/" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#dashboard"/></svg>Open dashboard <svg class="icon external" aria-hidden="true"><use href="assets/ui.svg#external"/></svg></a>
+    <span class="connection" id="connection" role="status">Checking</span>
+  </footer>
+</body>
+</html>
