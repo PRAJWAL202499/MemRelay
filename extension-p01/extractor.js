@@ -436,14 +436,25 @@ function createMemRelayExtractor() {
     return message && document.scrollingElement ? { node: document.scrollingElement, strategy: "document" } : null;
   }
 
-  function waitForTranscript(root, waitMs, remainingMs) {
+  function waitForTranscript(root, waitMs, remainingMs, landmarks) {
     return new Promise((resolve) => {
       let quietTimer;
       const quiet = () => {
         clearTimeout(quietTimer);
         quietTimer = setTimeout(finish, waitMs);
       };
-      const observer = new MutationObserver(quiet);
+      const matches = (node) => node.nodeType === Node.ELEMENT_NODE &&
+        (node.matches(landmarks) || Boolean(node.querySelector(landmarks)));
+      const observer = new MutationObserver((changes) => {
+        if (changes.some(({ target, type, attributeName, addedNodes, removedNodes }) => {
+          const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+          if (type === "attributes") {
+            return element === root || attributeName === "aria-busy" || attributeName === "aria-rowcount" ||
+              Boolean(element?.closest(landmarks));
+          }
+          return Boolean(element?.closest(landmarks)) || [...addedNodes, ...removedNodes].some(matches);
+        })) quiet();
+      });
       const deadline = setTimeout(finish, Math.min(waitMs * 4, remainingMs));
       function finish() {
         observer.disconnect();
@@ -453,7 +464,7 @@ function createMemRelayExtractor() {
       }
       observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true,
         attributeFilter: ["aria-busy", "aria-rowcount", "data-message-complete", "data-is-streaming",
-          "data-perf-row-streaming", "data-testid", "class", "hidden"] });
+          "data-perf-row-streaming", "data-testid", "data-message-id", "hidden"] });
       quiet();
     });
   }
@@ -464,7 +475,8 @@ function createMemRelayExtractor() {
     const nodeIds = new (typeof WeakMap === "function" ? WeakMap : Map)();
     let nextId = 0;
     let orderConflict = false;
-    const windows = [];
+    const successors = new Map();
+    const indegree = new Map();
     let readableCount = 0;
     let contentChanged = false;
     let sameWindowDuplicates = 0;
@@ -474,8 +486,6 @@ function createMemRelayExtractor() {
         const known = [];
         const seen = new Set();
         const previousCount = readableCount;
-        const anchors = new Map(order.map((id, index) => [id, index]));
-        let previousAnchor = -1;
         for (const row of window) {
           let id = row.id ? "site:" + row.id : null;
           const idKind = id ? "site" : Number.isSafeInteger(row.position) ? "position" : "capture";
@@ -497,11 +507,6 @@ function createMemRelayExtractor() {
             if (existing?.content || !row.content) continue;
           } else {
             seen.add(id);
-            if (anchors.has(id)) {
-              const anchor = anchors.get(id);
-              if (anchor <= previousAnchor) orderConflict = true;
-              previousAnchor = anchor;
-            }
             known.push(id);
           }
           if (existing?.complete && row.complete && existing.content !== row.content) contentChanged = true;
@@ -511,24 +516,24 @@ function createMemRelayExtractor() {
             content: row.content, complete: row.complete, rejection: row.rejection, contentBlocks: row.contentBlocks
           });
         }
-        if (known.length) windows.push(known);
-        let newIds = [];
-        let after = direction < 0 ? 0 : order.length;
-        let inserted = 0;
-        for (const id of known) {
-          if (!anchors.has(id)) {
+        const newIds = [];
+        for (let index = 0; index < known.length; index++) {
+          const id = known[index];
+          if (!successors.has(id)) {
+            successors.set(id, new Set());
+            indegree.set(id, 0);
             newIds.push(id);
-          } else {
-            const index = anchors.get(id) + inserted;
-            if (newIds.length) {
-              order.splice(index, 0, ...newIds);
-              inserted += newIds.length;
-              newIds = [];
-            }
-            after = anchors.get(id) + inserted + 1;
+          }
+          // Record only ordering witnessed in the DOM. A later window can bridge an
+          // earlier gap without turning the initial guess into a permanent conflict.
+          const previous = known[index - 1];
+          if (previous && !successors.get(previous).has(id)) {
+            successors.get(previous).add(id);
+            indegree.set(id, indegree.get(id) + 1);
           }
         }
-        if (newIds.length) order.splice(after, 0, ...newIds);
+        if (direction < 0) order.unshift(...newIds);
+        else order.push(...newIds);
         return readableCount - previousCount;
       },
       get readableCount() { return readableCount; },
@@ -538,31 +543,28 @@ function createMemRelayExtractor() {
         const indexed = positions.size === messages.length &&
           messages.every((row) => Number.isSafeInteger(row.position) && row.position > 0);
         if (indexed) messages.sort((a, b) => a.position - b.position);
-        // Later windows can bridge two ranges that did not overlap on the first pass.
-        const linked = new Set();
-        if (!indexed && windows.length > 1) {
-          const visitedWindows = new Set();
-          const neighbors = new Map();
-          for (const window of windows) {
-            for (const id of window) {
-              if (!neighbors.has(id)) neighbors.set(id, new Set());
-              neighbors.get(id).add(window);
-            }
-          }
-          const pending = [order[0]];
-          while (pending.length) {
-            const id = pending.pop();
-            if (linked.has(id)) continue;
-            linked.add(id);
-            for (const window of neighbors.get(id)) {
-              if (visitedWindows.has(window)) continue;
-              visitedWindows.add(window);
-              pending.push(...window);
+        const aligned = [];
+        let ambiguous = false;
+        if (!indexed) {
+          const counts = new Map(indegree);
+          const ready = order.filter((id) => !counts.get(id)).reverse();
+          while (ready.length) {
+            if (ready.length > 1) ambiguous = true;
+            const id = ready.pop();
+            aligned.push(rows.get(id));
+            for (const next of successors.get(id)) {
+              const count = counts.get(next) - 1;
+              counts.set(next, count);
+              if (!count) ready.push(next);
             }
           }
         }
-        return { messages, indexed, orderConflict, contentChanged, sameWindowDuplicates, overlappingObservations,
-          disconnectedWindows: !indexed && windows.length > 1 && linked.size !== messages.length };
+        const cycle = !indexed && aligned.length !== messages.length;
+        return {
+          messages: indexed || cycle ? messages : aligned, indexed,
+          alignmentIssue: orderConflict || ambiguous || cycle,
+          contentChanged, sameWindowDuplicates, overlappingObservations
+        };
       }
     };
   }
@@ -572,7 +574,8 @@ function createMemRelayExtractor() {
   }));
 
   async function extract({
-    scroll = true, stepLimit, waitMs = 150, timeoutMs = 60_000, initialWaitMs = 1500,
+    scroll = true, stepLimit = Infinity, waitMs = 120, timeoutMs = 180_000, initialWaitMs = 5000,
+    historyIdleMs = 12_000,
     onProgress = () => {}, isCancelled = () => false
   } = {}) {
     const site = sites[location.origin];
@@ -653,7 +656,7 @@ function createMemRelayExtractor() {
         error, stateVerified: Boolean(state), topReached, bottomReached, expectedCount,
         positions: snapshot.indexed ? snapshot.messages.map((row) => row.position) : null,
         count: readable.length, unreadable: rejected.length, generating: generating || incomplete > 0,
-        alignmentIssue: snapshot.orderConflict || snapshot.disconnectedWindows,
+        alignmentIssue: snapshot.alignmentIssue,
         contentChanged: snapshot.contentChanged, unresolvedLoading, limit,
         chatgptRoles: site?.name === "chatgpt" ? {
           users: diagnostics.parsed_by_role.user, assistants: diagnostics.parsed_by_role.assistant,
@@ -671,13 +674,17 @@ function createMemRelayExtractor() {
 
     if (!id) return finish({ error: "Open an existing conversation with a stable conversation URL." });
 
+    const landmarks = [site.messages, site.loading, site.moreHistory]
+      .flat().filter(Boolean).join(", ");
+    const wait = (root, duration = waitMs, budget = remaining()) => waitForTranscript(root, duration, budget, landmarks);
+
     function loadingHistory(scroller, rows, atTop = false) {
-      if (!site.loading) return false;
-      const root = rows[0]?.node.closest(site.root) ?? visibleChild(document, site.root);
+      const root = site.root ? rows[0]?.node.closest(site.root) ?? visibleChild(document, site.root) :
+        rows[0]?.node.closest('main, [role="main"]');
       const search = scroller && scroller !== document.scrollingElement ? scroller : document;
       return Boolean(root?.matches('[aria-busy="true"]') || scroller?.matches('[aria-busy="true"]') ||
-        search.matches?.(site.loading) || visibleChild(search, site.loading) ||
-        (atTop && visibleChild(search, site.moreHistory)));
+        (site.loading && (search.matches?.(site.loading) || visibleChild(search, site.loading))) ||
+        (atTop && site.moreHistory && visibleChild(search, site.moreHistory)));
     }
 
     try {
@@ -690,7 +697,7 @@ function createMemRelayExtractor() {
       while (!state && !provisionalRows.some((row) => row.content) && scroll && stillSelected() && !isCancelled() &&
              performance.now() < firstDeadline && remaining() > 0) {
         report("waiting_for_conversation", true);
-        await waitForTranscript(document.body ?? document.documentElement, waitMs,
+        await wait(document.body ?? document.documentElement, waitMs,
           Math.min(firstDeadline - performance.now(), remaining()));
         if (!stillSelected()) break;
         provisionalRows = readWindow(site, diagnostics);
@@ -708,7 +715,6 @@ function createMemRelayExtractor() {
       const selectedScroller = transcriptScroller(site, provisionalRows);
       const scroller = selectedScroller?.node;
       const signedInTimeline = site.discover && scroller?.matches(timeline);
-      const iterationLimit = stepLimit ?? (signedInTimeline ? 600 : 240);
       if (scroller) {
         diagnostics.scroll_container = {
           tag: /^(div|main|section|body|html|ol|ul|article)$/.test(scroller.localName) ? scroller.localName : "other",
@@ -745,39 +751,79 @@ function createMemRelayExtractor() {
         let previousMax = maximum();
         const stableKeys = (rows) => new Set(rows.filter((row) => row.content && (row.id || row.position))
           .map((row) => row.role + ":" + (row.id ? "id:" + row.id : "position:" + row.position)));
+        const windowSignature = (rows, max) => JSON.stringify([max, rows.map(({ id, position, role, content, complete }) =>
+          [id, position, role, content, complete])]);
+        const inViewport = ({ node }) => {
+          const rect = node.getBoundingClientRect();
+          const top = viewportTop();
+          return rect.bottom > top && rect.top < top + scroller.clientHeight;
+        };
 
         async function sweep(direction) {
           let boundarySignature;
           let stableSince;
           let loadingSince;
+          let loadingSignature;
           let stableChecks = 0;
-          let previousKeys = stableKeys(atStart);
+          let previousKeys = new Set();
           let lastMove;
+          let step = Math.max(1, Math.floor(scroller.clientHeight * .65));
+          let stoppedSince;
+          let stoppedSignature;
+          const edge = direction < 0 ? "top" : "bottom";
+          const phase = direction < 0 ? "scrolling_up" : "scrolling_down";
+          const boundaryQuietMs = signedInTimeline && direction < 0 ? 7500 : site.boundaryWaitMs ?? 1000;
           while (stillSelected() && scroller.isConnected && !isCancelled()) {
-            if (remaining() <= 0 || diagnostics.scroll_iterations.length >= iterationLimit) {
+            if (remaining() <= 0 || diagnostics.scroll_iterations.length >= stepLimit) {
               limit = remaining() <= 0 ? "The extraction time limit was reached." : "The scroll iteration limit was reached.";
               return false;
             }
             const top = coordinate();
             const max = maximum();
+            const now = performance.now();
             generating = isGenerating();
             const rows = readWindow(site, diagnostics, generating && atBottom());
-            const edge = direction < 0 ? "top" : "bottom";
             const atBoundary = direction < 0 ? top <= 2 : atBottom();
             unresolvedLoading = loadingHistory(scroller, rows, edge === "top" && atBoundary);
-            const keys = site.discover ? stableKeys(rows) : null;
-            // A distant jump can skip the entire rendered window. Try a smaller
-            // move before recording a disconnected range. IDs, not text, prove overlap.
-            if (keys?.size && previousKeys.size && lastMove?.max === max && !unresolvedLoading &&
-                ![...keys].some((key) => previousKeys.has(key)) &&
-                Math.abs(top - lastMove.from) > 4 && lastMove.retries < 3) {
-              lastMove.retries++;
-              diagnostics.overlap_retries = (diagnostics.overlap_retries ?? 0) + 1;
-              move(Math.round((lastMove.from + top) / 2));
-              await waitForTranscript(scroller, waitMs, remaining());
-              continue;
+            const keys = stableKeys(rows);
+            if (lastMove?.max === max && !unresolvedLoading) {
+              const distance = Math.abs(top - lastMove.from);
+              const hasViewportRows = rows.some(inViewport);
+              // A virtualized site can briefly keep the old window (or no rows)
+              // mounted after the scrollbar moves. Read the same offset again.
+              if (distance > 2 && !hasViewportRows && now - lastMove.started < 600) {
+                report(phase, true);
+                await wait(scroller);
+                continue;
+              }
+              const missingOverlap = previousKeys.size && keys.size && ![...keys].some((key) => previousKeys.has(key));
+              if ((!hasViewportRows || missingOverlap) && distance > 2 && lastMove.retries < 5) {
+                step = Math.max(1, Math.floor(distance / 2));
+                lastMove.retries++;
+                lastMove.started = now;
+                diagnostics.overlap_retries = (diagnostics.overlap_retries ?? 0) + 1;
+                report(phase);
+                move(lastMove.from + direction * step);
+                await wait(scroller, Math.min(waitMs, 60));
+                continue;
+              }
+              if (distance <= 2 && !atBoundary && max > 2) {
+                const signature = windowSignature(rows, max);
+                if (signature !== stoppedSignature) stoppedSince = now;
+                stoppedSignature = signature;
+                if (now - stoppedSince >= historyIdleMs) {
+                  limit = "The conversation viewport stopped advancing.";
+                  return false;
+                }
+              } else {
+                stoppedSince = undefined;
+                stoppedSignature = undefined;
+              }
+            } else {
+              stoppedSince = undefined;
+              stoppedSignature = undefined;
             }
-            if (keys?.size) previousKeys = keys;
+            if (keys.size) previousKeys = keys;
             lastMove = undefined;
             const newlyCollected = captured.add(rows, direction);
             readExpectedCount(rows, scroller);
@@ -786,55 +832,55 @@ function createMemRelayExtractor() {
             else if (direction < 0 && max > previousMax) restoreTop += max - previousMax;
             const grew = max > previousMax;
             previousMax = max;
-            const phase = direction < 0 ? "scrolling_up" : "scrolling_down";
             diagnostics.scroll_iterations.push({
               direction: edge, at_boundary: atBoundary, loading: unresolvedLoading,
               new_messages: newlyCollected, unique_messages: captured.readableCount
             });
             report(atBoundary ? "checking_" + edge : phase, unresolvedLoading);
             if (unresolvedLoading) {
-              if (loadingSince === undefined || grew || newlyCollected) loadingSince = performance.now();
-              if (performance.now() - loadingSince >= 4500) return false;
+              const signature = windowSignature(rows, max);
+              if (loadingSince === undefined || grew || newlyCollected || signature !== loadingSignature) loadingSince = now;
+              loadingSignature = signature;
+              if (now - loadingSince >= historyIdleMs) {
+                limit = "No transcript changes were observed while waiting for history.";
+                return false;
+              }
             } else {
               loadingSince = undefined;
             }
             if (atBoundary && !unresolvedLoading && rows.length) {
-              const signature = JSON.stringify([max, rows.map((row) =>
-                [row.id, row.position, row.role, row.content, row.complete])]);
+              const signature = windowSignature(rows, max);
               if (signature !== boundarySignature) {
                 boundarySignature = signature;
-                stableSince = performance.now();
+                stableSince = now;
                 stableChecks = 0;
-              } else if (++stableChecks >= 2 && performance.now() - stableSince >=
-                  (signedInTimeline && direction < 0 ? 7500 : site.boundaryWaitMs ?? 0)) {
+              } else if (++stableChecks >= 2 && now - stableSince >= boundaryQuietMs) {
                 return true;
               }
             } else {
               boundarySignature = undefined;
               if (!atBoundary && !unresolvedLoading) {
-                const step = Math.max(1, Math.floor(scroller.clientHeight * 0.72));
-                lastMove = { from: top, max, retries: 0 };
+                lastMove = { from: top, max, retries: 0, started: now };
                 move(Math.max(0, Math.min(max, top + direction * step)));
               }
             }
-            // Stable interior reads can advance quickly. Loading and boundary
-            // checks retain the full quiet window and the original hard deadline.
-            const pause = site.discover && !atBoundary && !unresolvedLoading && keys.size ? Math.min(waitMs, 80) : waitMs;
-            await waitForTranscript(scroller, pause, remaining());
+            const pause = lastMove && keys.size ? Math.min(waitMs, 60) : waitMs;
+            await wait(scroller, pause);
           }
           return false;
         }
 
         try {
           topReached = await sweep(-1);
-          bottomReached = topReached && await sweep(1);
+          bottomReached = !unresolvedLoading && remaining() > 0 && !limit && await sweep(1);
         } finally {
           if (stillSelected() && scroller.isConnected) {
             report("restoring");
             if (savedAtBottom) restoreTop = maximum();
             move(restoreTop);
             if (!savedAtBottom && firstVisible && coordinate() !== savedTop) {
-              await waitForTranscript(scroller, waitMs, remaining());
+              // Leave time for a virtualized window to remount even if the capture budget expired.
+              await wait(scroller, Math.max(waitMs, 250), 1000);
               if (stillSelected() && scroller.isConnected) {
                 const anchor = findAnchor(readWindow(site, diagnostics));
                 if (anchor) {

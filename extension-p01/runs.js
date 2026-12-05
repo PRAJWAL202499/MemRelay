@@ -1,6 +1,8 @@
 import { activeTab, contentMessage, identifySource, sameSource } from "./source.js";
 
 const session = chrome.storage.session;
+const extractionTimeoutMs = 180_000;
+const extractionCleanupMs = 15_000;
 const allowedCoverage = ["complete", "best_effort", "partial"];
 const stages = [
   "detecting", "waiting_for_conversation", "reading_visible", "scrolling_up",
@@ -49,7 +51,8 @@ export const startRun = (windowId, expected, destination) => serialize(async () 
   if (source.state !== "ready" || !sameSource(source, expected)) return { ok: false, code: "source_changed" };
   if (!destinations.includes(destination) || source.platform === destination) return { ok: false, code: "destination_required" };
   const run = {
-    id: crypto.randomUUID(), source, destination, status: "running", expiresAt: Date.now() + 75_000,
+    id: crypto.randomUUID(), source, destination, status: "running",
+    expiresAt: Date.now() + extractionTimeoutMs + extractionCleanupMs,
     progress: { stage: "detecting", unique_messages: 0, loading: false }
   };
   await save(run);
@@ -61,7 +64,8 @@ export const startRun = (windowId, expected, destination) => serialize(async () 
     }
     const response = await contentMessage(source.tabId, {
       type: "content:start", runId: run.id, conversationId: source.id,
-      documentKey: source.documentKey, path: source.path, revision: source.revision
+      documentKey: source.documentKey, path: source.path, revision: source.revision,
+      timeoutMs: extractionTimeoutMs
     });
     if (response?.ok) return { ok: true, run: view(run) };
     await restorePrevious(previous);

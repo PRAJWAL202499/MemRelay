@@ -122,6 +122,7 @@
     let result;
     try {
       const transcript = await MemRelayPrototype.extract({
+        timeoutMs: run.timeoutMs,
         isCancelled: () => run.cancelled || disposed || location.pathname !== run.path,
         onProgress(progress) {
           const now = performance.now();
@@ -173,7 +174,7 @@
         } else {
           active = {
             id: message.runId, conversationId: source.id, path: source.path,
-            revision: source.revision, cancelled: false
+            revision: source.revision, timeoutMs: message.timeoutMs, cancelled: false
           };
           const run = active;
           respond({ ok: true });

@@ -82,8 +82,10 @@ function chat(platform, url) {
     <p>Synthetic browser fixture</p>`;
 }
 
-test("bundled extractor is byte-for-byte identical to the standalone prototype", async () => {
-  assert.deepEqual(await fs.readFile(path.join(extension, "extractor.js")), await fs.readFile(path.join(root, "prototype", "extractor.js")));
+test("production keeps the prototype platform adapters and DOM readers", async () => {
+  const adapterSource = async (folder) =>
+    (await fs.readFile(path.join(folder, "extractor.js"), "utf8")).split("  function waitForTranscript")[0];
+  assert.equal(await adapterSource(extension), await adapterSource(path.join(root, "prototype")));
 });
 
 test("P01 unpacked extension and real Django handoff in disposable Chrome", { timeout: 150_000 }, async (t) => {
@@ -261,6 +263,8 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
     });
     await extract().click();
     await heading("Reading your conversation.").waitFor();
+    const running = await run();
+    assert.ok(running.expiresAt - Date.now() > 180_000, "worker deadline must leave time to return the 180-second extraction");
     await waitFor(async () => Number(await panel.locator("#message-count").textContent()) > 0, "no live extraction count");
     await getScreenshot(panel, "07-extraction-progress");
     await heading("Prepare your context.").waitFor();
