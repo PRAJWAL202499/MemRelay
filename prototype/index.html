@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MemRelay Extraction Prototype</title>
+  <script src="panel.js" defer></script>
+  <style>
+    body { box-sizing: border-box; width: 360px; margin: 0; padding: 16px; font: 14px system-ui, sans-serif; }
+    h1 { margin: 0; font-size: 17px; }
+    button, summary { cursor: pointer; }
+    button { font: inherit; }
+    #coverage { color: #525961; }
+    body[data-coverage="failed"] #status, body[data-coverage="partial"] #coverage { color: #8b2d1e; }
+    details { margin-top: 14px; border-top: 1px solid #ddd; padding-top: 10px; }
+    details button { margin-top: 10px; }
+    pre { max-height: 200px; padding: 8px; overflow: auto; background: #f4f5f6; }
+  </style>
+</head>
+<body>
+  <h1>MemRelay extraction prototype</h1>
+  <p>Keep this popup open while MemRelay scrolls the current chat. The JSON file stays on this device.</p>
+  <button id="extract" type="button">Extract conversation</button>
+  <div role="status">
+    <p id="status"></p>
+    <p id="coverage" hidden></p>
+  </div>
+  <a id="download" hidden>Download JSON</a>
+  <details>
+    <summary>Extraction diagnostics</summary>
+    <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
+    <span id="copy-status" role="status"></span>
+    <pre id="diagnostics" tabindex="0"></pre>
+  </details>
+</body>
+</html>

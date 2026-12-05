@@ -13,6 +13,9 @@ from .models import AIRequestLog
 
 
 class DeveloperDashboardTests(TestCase):
+    def setUp(self):
+        self.enterContext(self.settings(MEMRELAY_DEVELOPER_USER_ID=str(self.staff.pk)))
+
     @classmethod
     def setUpTestData(cls):
         users = get_user_model().objects
@@ -34,10 +37,16 @@ class DeveloperDashboardTests(TestCase):
                 )
                 TransferHistory.objects.create(summary=summary, destination="gemini", outcome="copied")
 
-    def test_staff_only_and_builtin_user_admin(self):
+    def test_designated_owner_only_and_builtin_user_admin(self):
         self.client.force_login(self.member)
         self.assertContains(self.client.get(reverse("developer")), "Access denied", status_code=403)
+        self.member.is_staff = True
+        self.member.save(update_fields=["is_staff"])
+        self.assertContains(self.client.get(reverse("developer")), "Access denied", status_code=403)
+        self.assertNotContains(self.client.get(reverse("website:dashboard")), 'href="/developer/"')
         self.client.force_login(self.staff)
+        with self.settings(MEMRELAY_DEVELOPER_USER_ID=""):
+            self.assertEqual(self.client.get(reverse("developer")).status_code, 403)
         response = self.client.get(reverse("developer"))
         self.assertContains(response, reverse("admin:auth_user_changelist"))
         self.assertContains(self.client.get(reverse("admin:auth_user_change", args=[self.member.pk])), 'name="is_active"')
@@ -53,7 +62,7 @@ class DeveloperDashboardTests(TestCase):
         for account in context["users"]:
             self.assertEqual((account["conversations"], account["messages"], account["summaries"]), (1, 1, 2))
         self.assertEqual(dict(context["platforms"]), {"ChatGPT": 1, "Claude": 1, "Gemini": 0})
-        self.assertEqual(dict(context["outcomes"]), {"Inserted": 0, "Copied": 4, "Failed": 0})
+        self.assertEqual(dict(context["outcomes"]), {"Inserted": 0, "Copied": 4, "Insertion unverified": 0, "Failed": 0})
         self.assertEqual(context["ai_count"], 0)
         self.assertContains(response, "Disabled")
         self.assertContains(response, "No requests logged")
@@ -79,6 +88,21 @@ class DeveloperDashboardTests(TestCase):
         self.assertEqual(dict(response.context["ai_statuses"]), {"Success": 1, "Failed": 1})
         self.assertEqual(response.context["ai_usage"], {"input_tokens": 0, "output_tokens": 20, "average_duration": 100.0})
         self.assertContains(response, "100 ms")
+
+    def test_latest_sync_uses_message_timestamp_instead_of_chat_metadata(self):
+        self.client.force_login(self.staff)
+        latest_message = Message.objects.latest("updated_at")
+        latest = latest_message.updated_at
+        chat = latest_message.conversation
+        chat.title = "Renamed after sync"
+        chat.save(update_fields=["title", "updated_at"])
+        Conversation.objects.create(
+            owner=self.staff, platform="gemini", source_chat_id="empty", capture_method="new_chat",
+        )
+        response = self.client.get(reverse("developer"))
+        self.assertEqual(response.context["latest_sync"], latest)
+        self.assertContains(response, "Last recorded sync")
+        self.assertContains(response, "Recent sync errors")
 
     def test_reports_database_error_without_fabricated_counts(self):
         self.client.force_login(self.staff)

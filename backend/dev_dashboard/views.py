@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
-from django.db.models import Avg, Count, Sum
+from django.db.models import Avg, Count, Max, Sum
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
@@ -12,6 +12,7 @@ from summaries.models import Summary
 from transfers.models import TransferHistory
 
 from .models import AIRequestLog
+from .access import is_developer
 
 
 def usage_context():
@@ -34,27 +35,34 @@ def usage_context():
             user[key] = counts.get(user["id"], 0)
 
     outcomes = dict(TransferHistory.objects.values_list("outcome").annotate(total=Count("pk")))
+    extraction_counts = Summary.objects.exclude(coverage="").values("coverage").annotate(total=Count("pk"))
+    coverage = {row["coverage"]: row["total"] for row in extraction_counts}
     ai_statuses = dict(AIRequestLog.objects.values_list("status").annotate(total=Count("pk")))
+    ai_errors = AIRequestLog.objects.exclude(error_code="").values_list("error_code").annotate(total=Count("pk"))
     ai_usage = AIRequestLog.objects.aggregate(
         input_tokens=Sum("input_tokens"), output_tokens=Sum("output_tokens"),
         average_duration=Avg("duration_ms"),
     )
+    latest_sync = Message.objects.aggregate(latest=Max("updated_at"))["latest"]
     return {
         "users": users,
         "totals": totals,
         "platforms": [(label, platforms.get(value, 0)) for value, label in Platform.choices],
         "outcomes": [(label, outcomes.get(value, 0)) for value, label in TransferHistory.Outcome.choices],
+        "extractions": [(label, coverage.get(value, 0)) for value, label in Summary.Coverage.choices],
         "ai_statuses": [(label, ai_statuses.get(value, 0)) for value, label in AIRequestLog.Status.choices],
         "ai_count": sum(ai_statuses.values()),
+        "ai_errors": [(code.replace("_", " "), number) for code, number in ai_errors],
         "ai_usage": ai_usage,
         "latest_ai": AIRequestLog.objects.only("status", "created_at").order_by("-created_at", "-pk").first(),
+        "latest_sync": latest_sync,
     }
 
 
 @login_required
 @require_GET
 def developer_dashboard(request):
-    if not request.user.is_active or not request.user.is_staff:
+    if not is_developer(request.user):
         raise PermissionDenied
     try:
         context = usage_context()

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Delete saved context{% endblock %}
+{% block content %}
+  <section class="auth-panel panel">
+    <h1>Delete saved context?</h1>
+    <p>{{ summary.title|default:"Untitled conversation" }}</p>
+    <form method="post" class="actions">
+      {% csrf_token %}
+      <button class="button" type="submit">Delete context</button>
+      <a href="{% url 'website:summary' summary.pk %}">Cancel</a>
+    </form>
+  </section>
+{% endblock %}

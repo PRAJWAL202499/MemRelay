@@ -3,17 +3,36 @@
 {% block content %}
   <header class="page-heading"><h1>Saved summaries</h1><p>Open, copy or download a summary from your library.</p></header>
   <section class="panel" aria-label="Saved summaries">
+    <form class="filters" method="get" aria-label="Summary filters">
+      <div class="field"><label for="query">Search by title or text</label><input type="search" id="query" name="q" maxlength="255" value="{{ query }}"></div>
+      <div class="field"><label for="source">Source</label><select id="source" name="source">
+        <option value="">All sources</option>
+        {% for value, label in platforms %}<option value="{{ value }}"{% if value == filters.source %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></div>
+      <div class="field"><label for="mode">Mode</label><select id="mode" name="mode">
+        <option value="">All modes</option>
+        {% for value, label in modes %}<option value="{{ value }}"{% if value == filters.mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></div>
+      <div class="field"><label for="destination">Destination</label><select id="destination" name="destination">
+        <option value="">All destinations</option>
+        {% for value, label in destinations %}<option value="{{ value }}"{% if value == filters.destination %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></div>
+      <button class="button" type="submit">Apply filters</button>
+      {% if query or filters %}<a class="button button-light" href="{% url 'website:summaries' %}">Clear</a>{% endif %}
+    </form>
     {% if summaries %}
       <ul class="record-list">
         {% for summary in summaries %}
           <li>
-            <div><a class="record-title" href="{% url 'website:summary' summary.pk %}">{{ summary.conversation.title|default:"Untitled conversation" }}</a>
+            <div><a class="record-title" href="{% url 'website:summary' summary.pk %}">{{ summary.title|default:"Untitled conversation" }}</a>
               <p class="meta">{{ summary.get_mode_display }} · {{ summary.created_at|date:"j M Y, H:i" }}</p>
+              <p class="meta">{{ summary.original_token_estimate }} original / {{ summary.output_token_estimate }} saved estimated tokens</p>
             </div>
-            <span class="tag">{{ summary.conversation.get_platform_display }}</span>
+            <span class="tag">{{ summary.conversation.get_platform_display }} → {{ summary.get_destination_display|default:"None selected" }}</span>
           </li>
         {% endfor %}
       </ul>
-    {% else %}{% include "components/empty.html" with empty_title="No saved summaries yet" empty_text="Summaries saved during future context transfers will appear here." only %}{% endif %}
+    {% elif query or filters %}{% include "components/empty.html" with empty_title="No matching summaries" empty_text="Try another search or filter." only %}
+    {% else %}{% include "components/empty.html" with empty_title="No saved summaries yet" empty_text="Saved handovers will appear here." only %}{% endif %}
   </section>
 {% endblock %}

@@ -4,6 +4,11 @@ from conversations.models import Platform
 
 
 class Summary(models.Model):
+    class Coverage(models.TextChoices):
+        COMPLETE = "complete", "Complete"
+        BEST_EFFORT = "best_effort", "Best effort"
+        PARTIAL = "partial", "Partial"
+
     class Mode(models.TextChoices):
         RAW = "raw", "Raw"
         DETAILED = "detailed", "Detailed"
@@ -17,5 +22,13 @@ class Summary(models.Model):
     summary_text = models.TextField()
     original_token_estimate = models.PositiveIntegerField()
     output_token_estimate = models.PositiveIntegerField()
-    destination = models.CharField(max_length=16, choices=Platform.choices, blank=True)
+    destination = models.CharField(max_length=16, choices=[*Platform.choices, ("copy", "Copy")], blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    operation_id = models.UUIDField(null=True, unique=True)
+    source_title = models.CharField(max_length=255, blank=True)
+    extracted_message_count = models.PositiveIntegerField(null=True)
+    coverage = models.CharField(max_length=16, choices=Coverage.choices, blank=True)
+
+    @property
+    def title(self):
+        return self.source_title or self.conversation.title

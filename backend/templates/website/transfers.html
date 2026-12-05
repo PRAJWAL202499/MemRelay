@@ -7,13 +7,13 @@
       <ul class="record-list">
         {% for transfer in transfers %}
           <li>
-            <div><a class="record-title" href="{% url 'website:summary' transfer.summary_id %}">{{ transfer.summary.conversation.title|default:"Untitled conversation" }}</a>
+            <div><a class="record-title" href="{% url 'website:summary' transfer.summary_id %}">{{ transfer.summary.title|default:"Untitled conversation" }}</a>
               <p class="meta">{{ transfer.get_destination_display }} · {{ transfer.attempted_at|date:"j M Y, H:i" }}</p>
             </div>
-            <span class="tag{% if transfer.outcome == 'failed' %} tag-danger{% endif %}">{{ transfer.get_outcome_display }}</span>
+            <span class="tag{% if transfer.outcome == 'failed' %} tag-danger{% elif transfer.outcome == 'unverified' %} tag-neutral{% endif %}">{{ transfer.get_outcome_display }}</span>
           </li>
         {% endfor %}
       </ul>
-    {% else %}{% include "components/empty.html" with empty_title="No transfer attempts yet" empty_text="Recorded attempts will appear here when browser transfers are available." only %}{% endif %}
+    {% else %}{% include "components/empty.html" with empty_title="No transfer attempts yet" empty_text="Outcomes from the extension will appear here." only %}{% endif %}
   </section>
 {% endblock %}

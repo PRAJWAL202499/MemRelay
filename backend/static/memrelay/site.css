@@ -117,6 +117,7 @@ main { flex: 1; }
 .tag-danger { background: #fae6e6; color: var(--danger); }
 .tag-neutral { background: #edf0ef; color: #475a50; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; margin-bottom: 1.15rem; }
+.workspace-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .metric { display: flex; flex-direction: column; justify-content: space-between; gap: .4rem; background: white; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); }
 .metric dt, .facts dt, .system-status dt { color: var(--muted); font-size: .92rem; font-weight: 600; }
 .metric dd { font-size: clamp(1.7rem, 4vw, 2.5rem); font-weight: 700; letter-spacing: -.05em; }

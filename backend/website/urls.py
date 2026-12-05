@@ -18,6 +18,7 @@ urlpatterns = [
     path("conversations/<int:pk>/delete/", views.conversation_delete, name="conversation-delete"),
     path("summaries/", views.summary_list, name="summaries"),
     path("summaries/<int:pk>/", views.summary_detail, name="summary"),
+    path("summaries/<int:pk>/delete/", views.summary_delete, name="summary-delete"),
     path("summaries/<int:pk>/download/<str:kind>/", views.summary_download, name="summary-download"),
     path("transfers/", views.transfer_history, name="transfers"),
     path("account/", views.account, name="account"),

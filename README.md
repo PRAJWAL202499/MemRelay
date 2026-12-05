@@ -1,12 +1,10 @@
 # MemRelay V2
 
-MemRelay is a college project for recording AI conversations and carrying context between ChatGPT, Claude and Gemini. One Django backend and SQLite database serve both the website and the token API. The website supports session sign-in, conversation browsing, saved summary exports, transfer history, and a staff dashboard for usage and status.
-
-Browser capture, local redaction, AI summary generation and destination insertion are planned for later phases.
+MemRelay P01 connects the Chrome extension to the existing Django website and extracts the active ChatGPT, Claude or Gemini conversation on demand. The side panel shows the extracted message counts, coverage and four context modes. Context preparation and transfer are later phases. The website still provides access to existing saved contexts.
 
 ## Windows setup
 
-Run these commands in PowerShell from the project root. The commands use Python 3.13 and invoke the virtual environment directly.
+Run from the project root in PowerShell. If the virtual environment already exists, skip its creation and dependency install.
 
 ```powershell
 py -3.13 -m venv .venv
@@ -17,27 +15,21 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 .\.venv\Scripts\python.exe backend/manage.py runserver 127.0.0.1:8000
 ```
 
-Django creates `backend/db.sqlite3` on migration. Keep the database, `.env`, the virtual environment and real credentials out of version control. The example key and debug settings are for local development.
+Keep the local SQLite database and .env out of version control. Migrations upgrade the existing database in place.
 
-## Using the website
+## Load and use the Chrome extension
 
-Open [MemRelay on localhost](http://127.0.0.1:8000/) and register or sign in. The workspace contains your conversations, saved summaries, transfers and account guidance. A fresh database displays empty states until records are saved through the API or by later features.
+1. In Chrome 127 or later, open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select `D:\MemRelay\extension-p01` and confirm version **0.7.0**. During testing, disable the earlier production extension or the standalone prototype if their toolbar actions could cause confusion.
+2. After each unpacked-extension reload, refresh any open ChatGPT, Claude and Gemini tabs. Pin MemRelay, click its icon, and select **Sign in** or **Create account**. Finish on the website and select **Connect extension**. You can close the popup while completing this step.
+3. Open a conversation on a supported AI site and click the MemRelay icon again to open Chrome’s side panel. You can also use the floating shortcut. Select a destination under **Continue with**, then click **Extract conversation**.
+4. Check the counts and coverage. Choose **Raw**, **Detailed**, **Balanced** or **Minimal**. The context action is disabled in P01. **Open dashboard** and the settings icon lead to the existing website, where **Account** controls shortcut visibility.
 
-For the staff dashboard and Django Admin, create a local administrator:
+To grant private developer access, set MEMRELAY_DEVELOPER_USER_ID to the numeric Django ID of the existing designated account and restart Django. An empty value denies access. Find the ID in Django Admin or use the one-time setup command in [Development](docs/DEVELOPMENT.md#developer-access). View the dashboard at /developer/.
 
-```powershell
-.\.venv\Scripts\python.exe backend/manage.py createsuperuser
-```
+## Verification and references
 
-Sign in at `/login/` and choose **Developer** in the workspace navigation or visit `/developer/`. Use **Manage users in Django Admin** at `/admin/` to activate or disable users. Staff accounts without permission to change users can view the developer dashboard.
-
-## Verification
-
-From the project root:
-
-```powershell
-.\.venv\Scripts\python.exe backend/manage.py makemigrations --check --dry-run
-.\.venv\Scripts\python.exe backend/manage.py test website dev_dashboard accounts conversations
-```
-
-See the [API contract](docs/API.md) for JSON payloads and a PowerShell smoke test, [development notes](docs/DEVELOPMENT.md) for the models and request flow, and [phase progress](docs/PROGRESS.md) for verified results.
+- [Development and manual acceptance](docs/DEVELOPMENT.md)
+- [API contract](docs/API.md)
+- [Phase results](docs/PROGRESS.md)
+- [P01 interface screenshots from synthetic Chrome fixtures](docs/p01-screenshots/)
+- [Independent extraction prototype](prototype/README.md)

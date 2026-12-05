@@ -9,7 +9,7 @@
   <section class="transcript" aria-label="Messages">
     {% for entry in chat.messages.all %}
       <article class="panel message-card message-{{ entry.role }}">
-        <header><h2>{{ entry.get_role_display }}</h2>{% if not entry.is_complete %}<span class="tag">Incomplete</span>{% endif %}</header>
+        <header><h2>{{ entry.get_role_display }}</h2><span class="meta">Message #{{ entry.pk }}</span>{% if not entry.is_complete %}<span class="tag">Incomplete</span>{% endif %}</header>
         <pre class="stored-text">{{ entry.content }}</pre>
       </article>
     {% empty %}

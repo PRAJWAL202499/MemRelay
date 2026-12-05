@@ -57,6 +57,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "dev_dashboard.access.developer_access",
             ],
         },
     },
@@ -94,3 +95,8 @@ REST_FRAMEWORK = {
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
 }
+
+MEMRELAY_AI_BASE_URL = os.getenv("MEMRELAY_AI_BASE_URL", "").strip()
+MEMRELAY_AI_MODEL = os.getenv("MEMRELAY_AI_MODEL", "").strip()
+MEMRELAY_AI_API_KEY = os.getenv("MEMRELAY_AI_API_KEY", "").strip()
+MEMRELAY_DEVELOPER_USER_ID = os.getenv("MEMRELAY_DEVELOPER_USER_ID", "").strip()

@@ -11,7 +11,8 @@
       <div><dt>Backend</dt><dd>Responded</dd></div>
       <div><dt>Database</dt><dd>{% if database_ok %}Queries passed{% else %}<span class="status-error">Query failed</span>{% endif %}</dd></div>
       <div><dt>Latest AI request</dt><dd>{% if latest_ai %}{{ latest_ai.get_status_display }}<span class="meta">{{ latest_ai.created_at|date:"j M Y, H:i:s" }} UTC</span>{% else %}Unknown{% if database_ok %}<span class="meta">No requests logged</span>{% endif %}{% endif %}</dd></div>
-      <div><dt>Sync status and errors</dt><dd>Not measured</dd></div>
+      <div><dt>Last recorded sync</dt><dd>{% if latest_sync %}{{ latest_sync|date:"j M Y, H:i:s" }} UTC{% else %}Not measured{% endif %}</dd></div>
+      <div><dt>Recent sync errors</dt><dd>Not measured</dd></div>
     </dl>
     {% if not database_ok %}<p class="notice notice-error" role="alert">Usage metrics are temporarily unavailable. Try reloading the page.</p>{% endif %}
   </section>
@@ -35,6 +36,14 @@
         <h2>Transfer outcomes</h2>
         <dl class="stat-list">
           {% for label, number in outcomes %}<div><dt>{{ label }}</dt><dd>{{ number }}</dd></div>{% endfor %}
+          <div><dt>Insertion failure reasons</dt><dd>Not measured</dd></div>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>Saved extraction coverage</h2>
+        <dl class="stat-list">
+          {% for label, number in extractions %}<div><dt>{{ label }}</dt><dd>{{ number }}</dd></div>{% endfor %}
+          <div><dt>Unsaved/failed extractions</dt><dd>Not measured</dd></div>
         </dl>
       </section>
       <section class="panel">
@@ -42,6 +51,7 @@
         <dl class="stat-list">
           <div><dt>Total requests</dt><dd>{{ ai_count }}</dd></div>
           {% for label, number in ai_statuses %}<div><dt>{{ label }}</dt><dd>{{ number }}</dd></div>{% endfor %}
+          {% for label, number in ai_errors %}<div><dt>{{ label|capfirst }}</dt><dd>{{ number }}</dd></div>{% endfor %}
           <div><dt>Reported input tokens</dt><dd>{{ ai_usage.input_tokens|default_if_none:"Not measured" }}</dd></div>
           <div><dt>Reported output tokens</dt><dd>{{ ai_usage.output_tokens|default_if_none:"Not measured" }}</dd></div>
           <div><dt>Average latency</dt><dd>{% if ai_usage.average_duration is not None %}{{ ai_usage.average_duration|floatformat:0 }} ms{% else %}Not measured{% endif %}</dd></div>

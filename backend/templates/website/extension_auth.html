@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Connect MemRelay{% endblock %}
+{% block content %}
+<section class="auth-panel panel">
+  {% if approved %}
+    <h1>Extension connected</h1>
+    <p>Return to the MemRelay side panel to continue.</p>
+  {% elif closed %}
+    <h1>This request was already approved</h1>
+    <p>Open the MemRelay side panel to check your connection or start a new request.</p>
+  {% else %}
+    <h1>Connect your extension</h1>
+    <p>Authorize this request for {{ user.username }} if you just opened MemRelay in Chrome.</p>
+    <form method="post">{% csrf_token %}<button class="button" type="submit">Connect extension</button></form>
+  {% endif %}
+</section>
+{% endblock %}

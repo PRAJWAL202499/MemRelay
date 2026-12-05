@@ -36,7 +36,7 @@
             <a href="{% url 'website:conversations' %}" {% if page == 'conversations' or page == 'conversation' or page == 'conversation-delete' %}aria-current="{% if page == 'conversations' %}page{% else %}location{% endif %}"{% endif %}>Conversations</a>
             <a href="{% url 'website:summaries' %}" {% if page == 'summaries' or page == 'summary' %}aria-current="{% if page == 'summaries' %}page{% else %}location{% endif %}"{% endif %}>Summaries</a>
             <a href="{% url 'website:transfers' %}" {% if page == 'transfers' %}aria-current="page"{% endif %}>Transfers</a>
-            {% if user.is_staff %}
+            {% if can_view_developer %}
               <a href="{% url 'developer' %}" {% if page == 'developer' %}aria-current="page"{% endif %}>Developer</a>
             {% endif %}
           {% endwith %}

@@ -21,6 +21,6 @@
       {% endfor %}
       <button class="button" type="submit">{% if register %}Create account{% else %}Sign in{% endif %}</button>
     </form>
-    <p class="auth-option">{% if register %}Already have an account? <a href="{% url 'website:login' %}">Sign in</a>{% else %}New to MemRelay? <a href="{% url 'website:register' %}">Create an account</a>{% endif %}</p>
+    <p class="auth-option">{% if register %}Already have an account? <a href="{% url 'website:login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Sign in</a>{% else %}New to MemRelay? <a href="{% url 'website:register' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Create an account</a>{% endif %}</p>
   </section>
 {% endblock %}

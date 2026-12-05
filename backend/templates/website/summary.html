@@ -5,7 +5,7 @@
 {% block content %}
   <a class="back-link" href="{% url 'website:summaries' %}">All summaries</a>
   <header class="page-heading">
-    <h1>{{ summary.conversation.title|default:"Untitled conversation" }}</h1>
+    <h1>{{ summary.title|default:"Untitled conversation" }}</h1>
     <p>{{ summary.get_mode_display }} summary · {{ summary.created_at|date:"j M Y, H:i" }}</p>
   </header>
   <article class="panel">
@@ -14,11 +14,13 @@
         <div><dt>Source</dt><dd><a href="{% url 'website:conversation' summary.conversation_id %}">{{ summary.conversation.get_platform_display }}</a></dd></div>
         <div><dt>Destination</dt><dd>{{ summary.get_destination_display|default:"None selected" }}</dd></div>
         <div><dt>Estimated tokens</dt><dd>{{ summary.original_token_estimate }} original / {{ summary.output_token_estimate }} saved</dd></div>
+        {% if summary.coverage %}<div><dt>Extraction</dt><dd>{{ summary.extracted_message_count }} messages, {{ summary.get_coverage_display }}</dd></div>{% endif %}
       </dl>
       <div class="actions">
         <button class="button" id="copy-summary" type="button" hidden>Copy summary</button>
-        <a class="button button-light" href="{% url 'website:summary-download' summary.pk 'txt' %}">Download TXT</a>
-        <a class="button button-light" href="{% url 'website:summary-download' summary.pk 'md' %}">Download Markdown</a>
+        <a class="button button-light" data-summary-download="memrelay-summary-{{ summary.pk }}.txt" href="{% url 'website:summary-download' summary.pk 'txt' %}">Download TXT</a>
+        <a class="button button-light" data-summary-download="memrelay-summary-{{ summary.pk }}.md" href="{% url 'website:summary-download' summary.pk 'md' %}">Download Markdown</a>
+        <a class="button button-light" href="{% url 'website:summary-delete' summary.pk %}">Delete context</a>
       </div>
       <p class="copy-status" id="copy-status" role="status"></p>
     </div>

@@ -6,3 +6,5 @@ __pycache__/
 *.py[cod]
 *.sqlite3
 *.sqlite3-*
+.fixture-deps/
+.checkpoints/

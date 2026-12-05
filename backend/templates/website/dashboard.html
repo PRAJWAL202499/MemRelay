@@ -5,10 +5,11 @@
     <h1>Workspace overview</h1>
     <p>Signed in as <strong>{{ user.username }}</strong></p>
   </header>
-  <dl class="metrics">
+  <dl class="metrics workspace-metrics">
     <div class="metric"><dt>Conversations</dt><dd>{{ chat_count }}</dd></div>
     <div class="metric"><dt>Messages</dt><dd>{{ message_count }}</dd></div>
     <div class="metric"><dt>Saved summaries</dt><dd>{{ summary_count }}</dd></div>
+    <div class="metric"><dt>Transfer outcomes</dt><dd>{{ transfer_count }}</dd></div>
     <div class="metric metric-accent"><dt>Estimated token reduction</dt><dd>{% if reduction is not None %}{{ reduction }}%{% else %}<span class="unknown">Not measured</span>{% endif %}</dd></div>
   </dl>
   <section class="panel">

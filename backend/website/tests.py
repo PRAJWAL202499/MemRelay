@@ -125,6 +125,7 @@ class WorkspaceTests(TestCase):
         self.assertEqual(context["chat_count"], 2)
         self.assertEqual(context["message_count"], 2)
         self.assertEqual(context["summary_count"], 3)
+        self.assertEqual(context["transfer_count"], 1)
         self.assertEqual(context["reduction"], 50.0)
 
         self.client.force_login(self.other)
@@ -182,6 +183,16 @@ class WorkspaceTests(TestCase):
                 self.assertIn(f'memrelay-summary-{self.summary.pk}.{kind}', response["Content-Disposition"])
                 self.assertEqual(b"".join(response.streaming_content), self.summary_text.encode())
         self.assertEqual(self.client.get(reverse("website:summary-download", args=[self.summary.pk, "pdf"])).status_code, 404)
+
+    def test_summary_filters_combine_with_owner_scope(self):
+        url = reverse("website:summaries")
+        filters = {"q": "<script>", "source": "chatgpt", "mode": "balanced", "destination": "claude"}
+        response = self.client.get(url, filters)
+        self.assertEqual(list(response.context["summaries"]), [self.summary])
+        self.assertContains(response, "ChatGPT → Claude")
+        self.assertContains(response, "40 original / 10 saved")
+        self.assertContains(self.client.get(url, {**filters, "mode": "raw"}), "No matching summaries")
+        self.assertContains(self.client.get(url, {"q": "Private summary"}), "No matching summaries")
 
     def test_cross_user_denial_and_transfer_history(self):
         routes = [
