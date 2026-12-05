@@ -1,4 +1,5 @@
 import { activeTab, contentMessage, identifySource, sameSource } from "./source.js";
+import { estimate, expiry, prepareRaw, reviewEdit } from "./raw.js";
 
 const session = chrome.storage.session;
 const extractionTimeoutMs = 180_000;
@@ -46,12 +47,13 @@ export const runForSource = (source) => serialize(async () => {
 
 export const startRun = (windowId, expected, destination) => serialize(async () => {
   const previous = await read();
+  if (previous?.workflow) return { ok: false, code: "workflow_active" };
   if (previous?.status === "running") return { ok: false, code: "already_running" };
   const source = await identifySource(windowId);
   if (source.state !== "ready" || !sameSource(source, expected)) return { ok: false, code: "source_changed" };
   if (!destinations.includes(destination) || source.platform === destination) return { ok: false, code: "destination_required" };
   const run = {
-    id: crypto.randomUUID(), source, destination, status: "running",
+    id: crypto.randomUUID(), source, destination, windowId, status: "running",
     expiresAt: Date.now() + extractionTimeoutMs + extractionCleanupMs,
     progress: { stage: "detecting", unique_messages: 0, loading: false }
   };
@@ -139,6 +141,71 @@ async function finish(run, result) {
 
 export const cleanRuns = () => serialize(read);
 
+function workflowView(run, knownText) {
+  const { text, ...workflow } = run.workflow;
+  if (knownText !== workflow.textVersion && typeof text === "string") workflow.text = text;
+  return { run: view(run), workflow };
+}
+
+export const workflowForWindow = (windowId, knownText) => serialize(async () => {
+  const run = await read();
+  if (run?.workflow && run.windowId === windowId) return workflowView(run, knownText);
+});
+
+export const updateWorkflow = (windowId, id, update) => serialize(async () => {
+  const run = await read();
+  if (!run?.workflow || run.id !== id || run.windowId !== windowId) return { ok: false, code: "workflow_ended" };
+  return update(run, async () => {
+    run.expiresAt = expiry();
+    await save(run);
+    return { ok: true, ...workflowView(run) };
+  });
+});
+
+export const prepareRun = (windowId, id, acceptPartial) => serialize(async () => {
+  const run = await read();
+  if (run?.id !== id || run.windowId !== windowId || run.status !== "ready") {
+    return { ok: false, code: "workflow_ended" };
+  }
+  if (run.workflow && run.workflow.phase !== "results") {
+    return { ok: true, ...workflowView(run) };
+  }
+  if (run.coverage.status === "partial" && acceptPartial !== true) {
+    return { ok: false, code: "partial_required" };
+  }
+  if (!run.workflow) {
+    const text = prepareRaw(run.transcript);
+    run.workflow = { phase: "preview", title: run.transcript.title || "Untitled conversation",
+      text, tokens: estimate(text), textVersion: crypto.randomUUID() };
+  }
+  run.workflow.phase = "preview";
+  run.expiresAt = expiry();
+  await save(run);
+  return { ok: true, ...workflowView(run) };
+});
+
+export const reviewRun = (windowId, id, action, text) => updateWorkflow(windowId, id, async (run, commit) => {
+  const draft = run.workflow;
+  if (action === "discard" && ["preview", "editor", "results"].includes(draft.phase)) {
+    await session.remove("extractionRun");
+    return { ok: true };
+  }
+  if (draft.phase === "preview" && ["editor", "results"].includes(action)) {
+    draft.phase = action;
+  } else if (draft.phase === "editor" && ["done", "cancel"].includes(action)) {
+    if (action === "done") {
+      const result = reviewEdit(text);
+      if (!result.ok) return result;
+      Object.assign(draft, { text: result.text, redacted: result.redacted,
+        tokens: estimate(result.text), textVersion: crypto.randomUUID() });
+    }
+    draft.phase = "preview";
+  } else {
+    return { ok: false, code: "workflow_ended" };
+  }
+  return commit();
+});
+
 export const clearRuns = () => serialize(async () => {
   const { extractionRun: run } = await session.get("extractionRun");
   await session.remove("extractionRun");
@@ -149,7 +216,7 @@ export const clearRuns = () => serialize(async () => {
 
 export const tabChanged = (tabId, url) => serialize(async () => {
   const run = await read();
-  if (run?.source.tabId !== tabId || (url && new URL(url).pathname === run.source.path)) return;
+  if (run?.workflow || run?.source.tabId !== tabId || (url && new URL(url).pathname === run.source.path)) return;
   if (run.status === "running") {
     await contentMessage(tabId, { type: "content:cancel", runId: run.id }).catch(() => {});
   }

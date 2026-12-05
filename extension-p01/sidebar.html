@@ -79,14 +79,46 @@
       <fieldset class="modes" id="modes">
         <legend class="field-label">Context mode</legend>
         <div class="mode-grid">
-          <label class="mode"><input type="radio" name="mode" value="raw"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#document"/></svg><strong>Raw</strong><span>Full transcript</span></span></label>
-          <label class="mode"><input type="radio" name="mode" value="detailed"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#layers"/></svg><strong>Detailed</strong><span>Maximum context</span></span></label>
-          <label class="mode"><input type="radio" name="mode" value="balanced" checked><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg><strong>Balanced</strong><span>Smart compression</span></span></label>
-          <label class="mode"><input type="radio" name="mode" value="minimal"><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#minimal"/></svg><strong>Minimal</strong><span>Just the essentials</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="raw" checked><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#document"/></svg><strong>Raw</strong><span>Full transcript</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="detailed" disabled><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#layers"/></svg><strong>Detailed</strong><span>Maximum context</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="balanced" disabled><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#sparkle"/></svg><strong>Balanced</strong><span>Smart compression</span></span></label>
+          <label class="mode"><input type="radio" name="mode" value="minimal" disabled><span class="mode-card"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#minimal"/></svg><strong>Minimal</strong><span>Just the essentials</span></span></label>
         </div>
       </fieldset>
-      <button class="button primary" id="prepare" aria-describedby="prepare-note" disabled>Generate context</button>
-      <p class="fine-print" id="prepare-note">Context preparation and transfer will be available in a later phase.</p>
+      <button class="button primary" id="prepare" aria-describedby="prepare-note" disabled>Prepare raw context <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+      <p class="fine-print" id="prepare-note">Full extracted transcript. AI modes are coming later.</p>
+      <p class="notice" id="prepare-error" role="status"></p>
+      <button class="button secondary" id="discard-context" hidden>Discard context</button>
+    </section>
+    <section id="preview" hidden>
+      <div class="screen-bar"><button class="back" id="preview-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge">Raw</span></div>
+      <h1 tabindex="-1">Ready to continue.</h1>
+      <dl class="glass stats">
+        <div><dt>Messages</dt><dd id="preview-count"></dd></div>
+        <div><dt>Est. tokens</dt><dd id="preview-tokens"></dd></div>
+        <div><dt>Mode</dt><dd>Raw</dd></div>
+      </dl>
+      <div class="glass preview-card">
+        <p id="preview-label">Context preview</p>
+        <pre id="preview-text" tabindex="0" aria-labelledby="preview-label"></pre>
+      </div>
+      <p class="notice" id="preview-notice" role="status"></p>
+      <div class="paired-actions">
+        <button class="button secondary" id="edit-context">Edit context</button>
+        <button class="button secondary" id="change-mode">Change mode</button>
+      </div>
+      <button class="button primary" id="confirm-transfer" disabled><span id="confirm-label">Continue</span> <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+      <p class="fine-print" id="confirm-note">Review your context before continuing.</p>
+    </section>
+    <section id="editor" hidden>
+      <div class="screen-bar"><button class="back" id="editor-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge">Editing</span></div>
+      <h1 tabindex="-1">Edit your context.</h1>
+      <label class="intro editor-label" for="edit-text">Make changes before saving and transferring.</label>
+      <textarea class="glass context-editor" id="edit-text" spellcheck="false"></textarea>
+      <p class="fine-print editor-note">Manual changes only. No AI request.</p>
+      <p class="notice" id="editor-error" role="status"></p>
+      <button class="button primary" id="done-edit">Done <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#check"/></svg></button>
+      <button class="button secondary" id="cancel-edit">Cancel edits</button>
     </section>
     <section id="issue" hidden>
       <div class="screen-bar"><button class="back" id="issue-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge" id="issue-badge"></span></div>

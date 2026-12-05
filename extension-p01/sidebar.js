@@ -16,7 +16,11 @@ const descriptions = {
   interrupted: "The conversation tab or the extraction connection was interrupted. Refresh the tab and retry.",
   retention_failed: "The transcript could not fit in Chrome’s temporary storage. Try a shorter conversation.",
   session_required: "Reconnect to MemRelay before extracting.",
-  worker_request: "MemRelay could not complete the request. Try again."
+  worker_request: "MemRelay could not complete the request. Try again.",
+  workflow_active: "Finish or discard the prepared context in its original browser window.",
+  workflow_ended: "This context expired. Extract the conversation again.",
+  partial_required: "Confirm that the transcript is partial before preparing it.",
+  empty_context: "Enter some context before finishing your edits."
 };
 const stages = {
   detecting: "Detecting conversation",
@@ -52,6 +56,8 @@ let starting = false;
 let lastHighlight;
 let highlightTimer;
 let focusOnNextScreen = false;
+let workflow;
+let reviewing = false;
 
 function show(next) {
   if (screen === next) return;
@@ -187,8 +193,8 @@ function renderResults() {
   const { stats, coverage, id, scrollRestored } = run;
   if (resultsRun !== id) {
     resultsRun = id;
-    document.querySelector('input[value="balanced"]').checked = true;
-    $("partial-confirm").checked = false;
+    $("partial-confirm").checked = Boolean(workflow);
+    text("prepare-error", "");
   }
   $("coverage").dataset.coverage = coverage.status;
   text("coverage", coverageLabels[coverage.status]);
@@ -207,14 +213,54 @@ function renderResults() {
   $("coverage-note").dataset.coverage = coverage.status;
   $("coverage-note").dataset.scroll = String(scrollRestored);
   $("accept-partial").hidden = !partial;
+  $("discard-context").hidden = !workflow;
+  $("discard-context").disabled = reviewing;
   text("coverage-reason", [coverageNote, scrollNote].filter(Boolean).join(" "));
   renderMode();
 }
 
 function renderMode() {
-  $("modes").disabled = run?.coverage?.status === "partial" && !$("partial-confirm").checked;
-  text("prepare", document.querySelector('input[name="mode"]:checked').value === "raw" ?
-    "Prepare raw context" : "Generate context");
+  const blocked = run?.coverage?.status === "partial" && !$("partial-confirm").checked;
+  $("modes").disabled = blocked;
+  $("prepare").disabled = blocked || reviewing;
+}
+
+function setWorkflow(next, nextRun) {
+  if (next && workflow?.textVersion === next.textVersion && !("text" in next)) next.text = workflow.text;
+  workflow = next;
+  if (nextRun) run = nextRun;
+  if (!workflow) {
+    $("edit-text").value = "";
+    text("preview-text", "");
+  }
+}
+
+function renderWorkflow() {
+  const entering = screen !== workflow.phase;
+  show(workflow.phase);
+  if (workflow.phase === "results") renderResults();
+  if (workflow.phase === "preview") {
+    text("preview-count", numeric.format(run.stats.total));
+    text("preview-tokens", compact.format(workflow.tokens).toLowerCase());
+    text("preview-text", workflow.text);
+    const notices = [];
+    if (run.coverage.status === "partial") notices.push("Partial transcript.");
+    if (workflow.redacted) notices.push("Recognized secrets were redacted. Review the updated context.");
+    text("preview-notice", notices.join(" "));
+    text("confirm-label", run.destination === "copy" ? "Copy context" : `Continue with ${platforms[run.destination]}`);
+    $("edit-context").disabled = reviewing;
+    $("change-mode").disabled = reviewing;
+    $("preview-back").disabled = reviewing;
+  }
+  if (workflow.phase === "editor") {
+    if (entering) {
+      $("edit-text").value = workflow.text;
+      text("editor-error", "");
+    }
+    $("done-edit").disabled = reviewing;
+    $("cancel-edit").disabled = reviewing;
+    $("editor-back").disabled = reviewing;
+  }
 }
 
 function renderIssue() {
@@ -230,7 +276,9 @@ function renderIssue() {
 }
 
 function updateScreen() {
-  if (run && run.id !== dismissedRun && run.status === "running") {
+  if (workflow) {
+    renderWorkflow();
+  } else if (run && run.id !== dismissedRun && run.status === "running") {
     show("progress");
     renderProgress();
   } else if (run && run.id !== dismissedRun && run.status === "ready") {
@@ -262,10 +310,20 @@ async function refresh(force = false) {
   const version = ++readVersion;
   pendingRead = version;
   try {
-    const response = await request("sidebar:state", { windowId });
+    const response = await request("sidebar:state", { windowId, textVersion: workflow?.textVersion });
     if (version !== readVersion) return;
     if (!response.source?.stale) renderAuth(response.auth ?? { phase: "offline" });
-    if (response.auth?.phase !== "connected" || response.source?.stale) return;
+    if (response.auth?.phase !== "connected" || response.source?.stale) {
+      if (["signed-out", "pending"].includes(response.auth?.phase)) setWorkflow(null);
+      return;
+    }
+    if (response.workflow) {
+      setWorkflow(response.workflow, response.run);
+      updateScreen();
+      return;
+    }
+    if (reviewing) return;
+    if (workflow) setWorkflow(null);
     const previousRun = run;
     const previousPlatform = source?.platform;
     source = response.source;
@@ -315,10 +373,43 @@ async function cancelExtraction() {
   void refresh(true);
 }
 
-function returnHome() {
+async function returnHome() {
+  if (workflow) {
+    await review("prepare");
+    return;
+  }
   dismissedRun = run?.id;
   focusOnNextScreen = true;
   updateScreen();
+}
+
+async function review(action) {
+  if (reviewing || !run) return;
+  const previous = screen;
+  const payload = { windowId, runId: run.id, action };
+  if (action === "prepare") payload.acceptPartial = $("partial-confirm").checked;
+  if (action === "done") payload.text = $("edit-text").value;
+  reviewing = true;
+  readVersion += 1;
+  updateScreen();
+  const response = await request(action === "prepare" ? "raw:prepare" : "raw:review", payload);
+  reviewing = false;
+  readVersion += 1;
+  if (response.ok) {
+    focusOnNextScreen = true;
+    setWorkflow(response.workflow, response.run);
+    if (action === "discard") {
+      run = null;
+      source = { state: "loading" };
+      void refresh(true);
+    }
+    if (action === "done" || action === "cancel") $("edit-text").value = "";
+  }
+  updateScreen();
+  if (!response.ok) {
+    const notice = previous === "editor" ? "editor-error" : previous === "preview" ? "preview-notice" : "prepare-error";
+    text(notice, descriptions[response.code] ?? descriptions.worker_request);
+  }
 }
 
 trigger.addEventListener("click", () => list.hidden ? openChoices() : closeChoices(true));
@@ -365,6 +456,14 @@ $("results-back").addEventListener("click", returnHome);
 $("issue-back").addEventListener("click", returnHome);
 $("modes").addEventListener("change", renderMode);
 $("partial-confirm").addEventListener("change", renderMode);
+$("prepare").addEventListener("click", () => review("prepare"));
+$("discard-context").addEventListener("click", () => review("discard"));
+$("edit-context").addEventListener("click", () => review("editor"));
+$("change-mode").addEventListener("click", () => review("results"));
+$("preview-back").addEventListener("click", () => review("results"));
+$("done-edit").addEventListener("click", () => review("done"));
+$("cancel-edit").addEventListener("click", () => review("cancel"));
+$("editor-back").addEventListener("click", () => review("cancel"));
 
 function onTabActivated(info) {
   if (info.windowId !== windowId) return;
@@ -376,7 +475,7 @@ function onTabUpdated(tabId, change) {
   resetSource();
 }
 function resetSource() {
-  if (authPhase === "connected") {
+  if (authPhase === "connected" && !workflow && !reviewing) {
     source = { state: "loading" };
     run = null;
     updateScreen();

@@ -1,5 +1,6 @@
 import { authState, cachedAuth, checkWebsiteTab, startAuth } from "./auth.js";
-import { cancelRun, cleanRuns, receiveRunEvent, runForSource, startRun, tabChanged } from "./runs.js";
+import { cancelRun, cleanRuns, prepareRun, receiveRunEvent, reviewRun, runForSource, startRun,
+  tabChanged, workflowForWindow } from "./runs.js";
 import { identifySource, platformFor } from "./source.js";
 
 const session = chrome.storage.session;
@@ -21,6 +22,8 @@ async function pageRequest(message) {
   const auth = await authState(message.type === "extract:start");
   if (message.type === "sidebar:state") {
     if (auth.phase !== "connected") return { auth };
+    const active = await workflowForWindow(message.windowId, message.textVersion);
+    if (active) return { auth, ...active };
     const source = await identifySource(message.windowId);
     const run = await runForSource(source);
     const { highlight } = await session.get("highlight");
@@ -29,6 +32,8 @@ async function pageRequest(message) {
   if (auth.phase !== "connected") return { ok: false, code: "session_required" };
   if (message.type === "extract:start") return startRun(message.windowId, message.source, message.destination);
   if (message.type === "extract:cancel") return cancelRun(message.runId);
+  if (message.type === "raw:prepare") return prepareRun(message.windowId, message.runId, message.acceptPartial);
+  if (message.type === "raw:review") return reviewRun(message.windowId, message.runId, message.action, message.text);
   return { ok: false, code: "unknown_request" };
 }
 

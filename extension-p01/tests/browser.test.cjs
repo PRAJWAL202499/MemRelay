@@ -278,11 +278,11 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
     assert.equal(saved.transcript.messages[1].complete, true);
     assert.equal(await ai.locator("main").evaluate((node) => node.scrollTop), initialScroll);
     assert.equal(saved.scrollRestored, true);
-    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isChecked(), true);
-    assert.equal(await panel.getByRole("button", { name: "Generate context" }).isDisabled(), true);
+    assert.equal(await panel.getByRole("radio", { name: /Raw/ }).isChecked(), true);
+    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isDisabled(), true);
     await getScreenshot(panel, "08-extraction-results");
     await panel.getByText("Full transcript", { exact: true }).click();
-    assert.equal(await panel.getByRole("button", { name: "Prepare raw context" }).isDisabled(), true);
+    assert.equal(await panel.getByRole("button", { name: "Prepare raw context" }).isEnabled(), true);
     await getScreenshot(panel, "09-raw-mode");
 
     await panel.setViewportSize({ width: 360, height: 560 });
@@ -331,8 +331,29 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
     await panel.setViewportSize({ width: 360, height: 645 });
     await getScreenshot(panel, "12-partial-coverage");
     await panel.getByRole("checkbox", { name: "Continue with a partial transcript" }).check();
-    assert.equal(await panel.getByRole("radio", { name: /Balanced/ }).isEnabled(), true);
-    assert.equal(await panel.getByRole("button", { name: "Generate context" }).isDisabled(), true);
+    assert.equal(await panel.getByRole("radio", { name: /Raw/ }).isEnabled(), true);
+    assert.equal(await panel.getByRole("button", { name: "Prepare raw context" }).isEnabled(), true);
+    const retained = await run();
+    await panel.getByRole("button", { name: "Prepare raw context" }).click();
+    await heading("Ready to continue.").waitFor();
+    assert.match(await panel.locator("#preview-notice").innerText(), /Partial transcript/);
+    const prepared = await panel.locator("#preview-text").textContent();
+    await panel.getByRole("button", { name: "Edit context" }).click();
+    await panel.locator("#edit-text").fill("cancel these edits");
+    await panel.getByRole("button", { name: "Cancel edits" }).click();
+    assert.equal(await panel.locator("#preview-text").textContent(), prepared);
+    await panel.getByRole("button", { name: "Edit context" }).click();
+    const edited = "日本語\n\n~~~js\n  const n = 1;\n~~~\npassword=fixture-edit";
+    await panel.locator("#edit-text").fill(edited);
+    await panel.getByRole("button", { name: "Done" }).click();
+    assert.equal(await panel.locator("#preview-text").textContent(), edited.replace("fixture-edit", "[REDACTED]"));
+    assert.match(await panel.locator("#preview-notice").innerText(), /Recognized secrets were redacted/);
+    assert.deepEqual((await run()).transcript, retained.transcript);
+    await panel.getByRole("button", { name: "Change mode" }).click();
+    await heading("Prepare your context.").waitFor();
+    assert.equal((await run()).id, retained.id);
+    await panel.getByRole("button", { name: "Discard context" }).click();
+    await heading("Continue anywhere.").waitFor();
     await panel.setViewportSize({ width: 360, height: 560 });
 
     await ai.goto("https://chatgpt.com/c/broken");
@@ -398,10 +419,10 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
         };
       });
       assert.deepEqual(layout, { fits: true, footerVisible: true }, `viewport ${width}`);
-      await panel.getByRole("radio", { name: /Balanced/ }).focus();
-      await panel.keyboard.press("ArrowRight");
-      assert.equal(await panel.getByRole("radio", { name: /Minimal/ }).isChecked(), true);
-      await panel.keyboard.press("ArrowLeft");
+      await panel.getByRole("radio", { name: /Raw/ }).focus();
+      await panel.keyboard.press("Tab");
+      assert.equal(await panel.getByRole("button", { name: "Prepare raw context" }).evaluate(
+        (button) => document.activeElement === button), true);
     }
     await panel.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(await panel.locator(".spinner").first().evaluate((node) => getComputedStyle(node).animationName), "none");
