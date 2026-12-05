@@ -1,6 +1,24 @@
 # MemRelay development notes
 
-## P02 production extension
+## P03 production extension
+
+Balanced is selected on each new extraction. Detailed retains more technical and decision history, Balanced keeps material continuation context, and Minimal focuses on immediate continuation. Raw builds a local transcript. AI mode selection keeps the existing extraction and making an edit never calls the provider. The sidebar keeps one approved draft per prepared mode for the current extraction, including edits. To start from a fresh transcript or changed provider settings, discard the extraction and extract again.
+
+### Provider setup and input limits
+
+Set `MEMRELAY_AI_BASE_URL`, `MEMRELAY_AI_MODEL` and `MEMRELAY_AI_API_KEY` in the root `.env`. The backend POSTs to `<base URL>/chat/completions` using the configured model and a server-side bearer key. There is no default provider or model. Adjust `MEMRELAY_AI_CONTEXT_TOKENS` and `MEMRELAY_AI_MAX_OUTPUT_TOKENS` for the model. The defaults are 8,192 and 2,048. The model and endpoint must support the Chat Completions `max_tokens` field. Some providers count tokens differently.
+
+[handover.py](../backend/ai_engine/handover.py) budgets the trusted instructions, serialized message data, output reserve and a safety margin. Shorter conversations use one call. Larger ones use up to eight chronological message-boundary chunks and one consolidation call under the same provider. Each chunk retains technical details and the final pass applies the selected mode. The service allows 1,000 messages and 500,000 characters before model budgeting. It rejects a single oversized turn, an over-budget transcript, intermediate notes that cannot fit, or a response ended by a token limit. The sidebar offers a different mode or Raw in these cases. Estimates use UTF-8 bytes divided by three, rounded up. Provider usage stays separate from output size and includes intermediate calls where reported.
+
+The provider client has bounded socket timeouts. Generation checks its 110-second budget before each request, with at most 25 seconds of socket timeout per call and no automatic retries. The sidebar has a 125-second fetch timeout. Its generation ticket permits one request at a time and prevents discarded or stale responses from replacing the current context. Cancel aborts the sidebar's fetch and invalidates the ticket. Django or the provider can still complete work after the browser cancels. Closing the sidebar interrupts a pending request. If the close notification cannot reach the worker, the ticket expires after 135 seconds. The source tab is never scrolled during generation.
+
+### Confirmed contexts and recovery
+
+Django records provider usage without saving the original AI transcript. Confirming an AI copy or transfer stores the approved text, title, source, mode, destination, signed generation metadata, edit status and transfer outcome. It creates a conversation reference for ownership and source attribution. Only Raw saves the extracted message rows. The generation receipt contains estimates and provider metadata, and the server checks the owner, source and mode before accepting it. The browser retains redacted text only for the active extraction and recovers independently from an unsuccessful generation, save, insertion or clipboard write.
+
+The AI preview shows original and prepared estimates and the actual calculated reduction, including negative values when an edited or generated handover grows. Review details before confirming. A model can omit or misstate details, and local pattern redaction can miss secrets.
+
+## Production extension foundation
 
 Run Django at `http://127.0.0.1:8000` and load `D:\MemRelay\extension-p01` using the [README](../README.md). After reloading the unpacked extension, refresh open source tabs so Chrome can replace their old content scripts. The previous 0.6.2 production code is recoverable from `.checkpoints/before-exact-recovery.bundle`, branch `before-exact-recovery`. The standalone [prototype](../prototype/README.md) remains independently loadable.
 
@@ -14,7 +32,7 @@ Chrome holds one extraction or transfer in extension-only session storage. Befor
 ### Raw preparation and transfer
 
 1. [raw.js](../extension-p01/raw.js) makes the handover from the retained P01 transcript. It adds the title, background instructions and ordered role headings, then applies local redaction. The original message bodies remain separate from edits. Raw token counts estimate about four JavaScript characters per token.
-2. The mode screen shows coverage and its reasons. Partial coverage requires acknowledgment before preparation and keeps its label in the preview and saved history. The editor applies redaction locally and shows the resulting text for approval. Detailed, Balanced and Minimal remain visible and disabled.
+2. The mode screen shows coverage and its reasons. Partial coverage requires acknowledgment before preparation and keeps its label in the preview and saved history. The editor applies redaction locally and shows the resulting text for approval.
 3. [transfer.js](../extension-p01/transfer.js) starts saving and opening the destination independently when the user confirms. The same operation ID identifies the source messages, approved context and primary transfer outcome. **Retry save** repeats only the history request. A clipboard transfer uses Chrome’s clipboard writer in the sidebar. A failed write reveals selectable approved text.
 4. [destination.js](../extension-p01/destination.js) keeps selectors for each site separate from the extractor. The worker waits for a visible editor on a new-chat route and targets the identified Chrome document for insertion. Native browser editing handles contenteditable and dispatches the browser’s input events. A textarea receives an input event after its value is set. Verification compares paragraph-aware text and waits for the destination’s Send control to become available. It reports an unverified result when the editor looks populated but verification cannot finish. **Retry insertion** checks for matching text first and leaves unrelated drafts intact. [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting) · [Native edit commands](https://developer.mozilla.org/en-US/docs/Web/API/Document/execCommand)
 5. [transfer-ui.js](../extension-p01/transfer-ui.js) displays the independent results. If a save succeeded and its final outcome update failed, **Retry save** retries that update. If a destination rejects or cannot verify text, the editor remains available for inspection and the sidebar offers **Copy context**.
@@ -23,7 +41,7 @@ Chrome holds one extraction or transfer in extension-only session storage. Befor
 
 [accounts/extension.py](../backend/accounts/extension.py) binds a five-minute approval request to a browser-generated verifier. Django's registration and sign-in forms lead to a CSRF-protected approval page. Redeeming a request requires the verifier and consumes the approval once. The extension stores the resulting opaque credential in extension-only Chrome storage. Sign-out from the related website session, account deactivation or expiration invalidates it.
 
-[summaries/on_demand.py](../backend/summaries/on_demand.py) saves Raw history. It upserts the ordered, redacted source messages and creates the approved summary and first transfer state in one transaction. It reuses native message IDs where available. A stable platform position or a content fingerprint with an occurrence number covers the remaining messages. If a page offers neither native IDs nor absolute positions, different partial exports may expose identical turns ambiguously. **Conversations** shows original messages and **Summaries** shows the approved text. Raw history records from older clients may have a title but no messages. Re-export the source in Raw mode to populate that conversation. The existing generation endpoint remains available to earlier clients and Raw uses none of its provider logic.
+[summaries/on_demand.py](../backend/summaries/on_demand.py) serves AI generation and confirmed history for all modes. For Raw, it upserts the ordered, redacted source messages and creates the approved summary and first transfer state in one transaction. It reuses native message IDs where available. A stable platform position or a content fingerprint with an occurrence number covers the remaining messages. If a page offers neither native IDs nor absolute positions, different partial exports may expose identical turns ambiguously. **Conversations** shows original messages and **Summaries** shows approved text. Re-export the source in Raw mode to populate a title-only conversation.
 
 Django's website views are session- and owner-scoped. The **Summaries** page offers filter, copy, TXT/Markdown download and confirmation-based deletion. The **Account** page sets overlay visibility using a CSRF-protected form. Signed-in preference changes apply to open AI pages on refresh, focus or their next preference check.
 
@@ -33,6 +51,7 @@ Django's website views are session- and owner-scoped. The **Summaries** page off
 | --- | --- |
 | accounts 0001 | Extension approval, extension session and overlay preference tables |
 | summaries 0002 | Optional operation ID, source title snapshot, message count and coverage fields, plus Copy destination |
+| summaries 0003 | Optional AI generation metadata on the saved summary |
 | transfers 0002 | Copy destination |
 | transfers 0003 | Distinguish unverified insertion from failure |
 | transfers 0004 | Add the pending outcome while the composer or clipboard action is underway |
@@ -78,19 +97,21 @@ node --test extension-p01/tests/long-extraction.test.cjs
 node --test extension-p01/tests/lifecycle.test.cjs
 $env:MEMRELAY_P01_SCREENSHOTS = Join-Path (Get-Location) 'docs/p01-screenshots'
 $env:MEMRELAY_P02_SCREENSHOTS = Join-Path (Get-Location) 'docs/p02-screenshots'
+$env:MEMRELAY_P03_SCREENSHOTS = Join-Path (Get-Location) 'docs/p03-screenshots'
 node --test extension-p01/tests/raw.test.cjs
 node --test extension-p01/tests/browser.test.cjs
 ```
 
-For a fresh setup, install Playwright with `npm install --prefix .fixture-deps --no-save playwright` and have Chrome installed. The browser suites use disposable Chrome profiles and synthetic AI pages. The P01/P02 suite starts Django on a temporary loopback port with a fresh SQLite database. Both screenshot variables are optional.
+For a fresh setup, install Playwright with `npm install --prefix .fixture-deps --no-save playwright` and have Chrome installed. The browser suites use disposable Chrome profiles and synthetic AI pages. The production suite starts local Django and a fixture provider, with a temporary SQLite database. The screenshot variables are optional.
 
 ## Manual acceptance on signed-in AI sites
 
-1. Run the Windows setup and migrations in the [README](../README.md). In `chrome://extensions`, reload the MemRelay card and verify version 0.8.0. Refresh your AI tabs. If the toolbar opens onboarding, finish **Connect extension** on the website and click the toolbar icon again.
+1. Run the Windows setup and migrations in the [README](../README.md). In `chrome://extensions`, reload the MemRelay card and verify version 0.9.0. Refresh your AI tabs. If the toolbar opens onboarding, finish **Connect extension** on the website and click the toolbar icon again.
 2. On each AI site, hover the shortcut, click it and check the silver **Continue with** outline. Toggle the preference under **Account** and focus or refresh the AI tab. Verify **Open dashboard** and the settings icon reach their website pages.
 3. Check an existing conversation and a newly started conversation on ChatGPT, Claude and Gemini. Confirm the active platform and title, including a Gemini link with query parameters. Switch chats and tabs and check the loading, unsupported and empty states. Choose a destination and confirm extraction starts only when clicked.
 4. Compare the totals, user and assistant counts, and coverage label with the conversation. Start from mid-scroll in a long thread. Cancel a second run and confirm the source returns to the same scroll position. Reopen the panel after a successful extraction and confirm it still shows the result.
 5. Try ChatGPT → Claude and Gemini, Claude → ChatGPT and Gemini, then Gemini → ChatGPT and Claude. Use a conversation with Unicode, Markdown and a multiline code block. Open **Edit context**, cancel an edit, and confirm a second edit. Confirm the preview shows any recognized redaction. For a partial extraction, verify the checkbox is required. Switch tabs or reopen the sidebar while the destination loads. Check the approved draft in the destination composer and send only if you choose to.
 6. Try **Copy context**, then paste into a local text editor and compare it with the preview. Open **Conversations**, **Summaries** and **Transfer history** from the normal dashboard. Verify original messages, the distinct edited handover, its TXT and Markdown downloads and the actual outcome.
 7. Close the destination tab before insertion to test **Retry insertion**. Stop Django after preparing a preview to test **Retry save** after restarting Django. Check that retries keep one saved context and one primary outcome, plus a copy outcome only when that fallback succeeds. A prefilled destination draft should remain intact.
+8. With the configured provider, generate Detailed, Balanced and Minimal from the same synthetic conversation with code, revisions and an unresolved issue. Compare the handovers with the source and inspect the estimates. Edit one, switch modes, and return to the edited version. Confirm a copy and check its website download. Try an oversized transcript or invalid model setting to exercise the error and Raw fallback. Cancelling may consume provider usage.
 8. Sign out on the MemRelay website or let the credential expire. The sidebar should return to sign-in and the toolbar should open onboarding again. Reload the extension and refresh an open AI tab. Check for a single working shortcut and a clean Chrome extension error log.

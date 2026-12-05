@@ -3,7 +3,7 @@
 The local base URL is `http://127.0.0.1:8000`. Keep the trailing slash on routes. Use `Content-Type: application/json` for request bodies and `Authorization: Token <token>` on protected routes. Registration and login are public. Private endpoints return 401 for missing, invalid or revoked tokens and for inactive users. Invalid input returns 400 with field errors, or a `detail` message for malformed JSON. Access by database ID returns 404 for both missing and other users' conversations.
 
 
-## Chrome extension through P02
+## Chrome extension through P03
 
 The routes in this section are used by the on-demand extension. The protected ones accept Authorization: Extension <credential>. The credential is separate from legacy DRF tokens and tied to the approving Django website session.
 
@@ -19,18 +19,18 @@ The P01 popup starts website sign-in or registration. The worker keeps the verif
 
 Website sign-out revokes the associated extension credential and the worker clears temporary context when it detects revocation. The sidebar and worker use internal Chrome messages for identification, extraction, progress and cancellation. The content script redacts the extracted text before sending it to the worker. Counts and coverage appear after extraction. Preparing Raw text and editing in the sidebar stay local. Explicitly confirming transfer or copying starts the history request.
 
-### Generation contract and Raw history
-
-The current extension uses the history route. The generation route remains available to earlier clients.
+### Generation and history
 
 | Route | Body or result |
 | --- | --- |
-| POST /api/extension/generate/ | Send source, source_id, title, mode and ordered messages with role and content. AI modes are detailed, balanced and minimal. Returns text, original_token_estimate, output_token_estimate and warnings. Raw is prepared locally. |
-| POST /api/extension/history/ | P02 sends source, source_id, title, raw mode, operation_id, destination, outcome, clipboard_copied, coverage, message_count, original_token_estimate, messages and the final approved text. Returns id, title and the primary outcome after saving. |
+| POST /api/extension/generate/ | Send source, source_id, title, mode, optional coverage and ordered messages with role and content. AI modes are detailed, balanced and minimal. Returns text, original_token_estimate, output_token_estimate, warnings and a signed generation receipt. Raw is prepared locally. |
+| POST /api/extension/history/ | Send source, source_id, title, mode, operation_id, destination, outcome, clipboard_copied, coverage, message_count, original_token_estimate and the final approved text. Include messages for Raw or the generation receipt for an AI transfer. Returns id, title and the primary outcome after saving. |
 
-History destination is a supported AI platform or copy. P02 can save with pending while the browser action is underway, then post the same operation UUID with inserted, copied, failed or unverified. An unverified attempt may already have populated the composer. A stale pending report cannot replace a resolved outcome. Sending clipboard_copied as true on a platform transfer records one additional copy outcome under the original summary. The primary destination stays selected. A conflicting context or destination returns 409 and a different account’s operation UUID returns 404.
+History destination is a supported AI platform or copy. The extension can save with pending while the browser action is underway, then post the same operation UUID with inserted, copied, failed or unverified. An unverified attempt may already have populated the composer. A stale pending report cannot replace a resolved outcome. Sending clipboard_copied as true on a platform transfer records one additional copy outcome under the original summary. A conflicting context or destination returns 409 and a different account’s operation UUID returns 404.
 
-P02 requires messages as an ordered array with id, sequence, role, content and the optional is_complete flag. The ID is the native identifier when available. Django upserts the sanitized message rows and saves the distinct approved text and first outcome in one transaction. It reuses those records for updates with the same operation UUID. Raw history validates up to 5 million characters each for the source transcript and approved text, subject to the extension’s lower practical storage limits. Earlier clients that omit messages can still save approved text. The AI generation route never creates source message rows, and P02 does not call it.
+Raw sends messages as an ordered array with id, sequence, role, content and optional is_complete. Django upserts the sanitized rows and saves the approved text and first outcome in one transaction. Raw history validates up to 5 million characters each for the source transcript and approved text, subject to Chrome storage limits. Earlier clients that omit messages can still save approved text.
+
+AI generation leaves no transcript or draft in SQLite. It records actual provider attempts and reported usage, when available. The history receipt binds generation metadata to the owner, source and mode. The saved record includes the final approved text, whether it differs from the generated text, and the original and approved size estimates. In the generation response, `output_token_estimate` estimates transferable text. Usage totals in generation metadata cover all provider requests. Oversized input or a provider length stop returns 413. Provider rate limits return 429, timeouts 504, and configuration, transport or response failures return 502 or 503 with a safe user-facing detail.
 
 The website accepts copy as a destination filter. GET and POST /summaries/{id}/delete/ show a confirmation and then delete the owned context and its outcomes. POST /account/ saves the floating button preference. /developer/ requires the explicit configured account ID.
 

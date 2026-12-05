@@ -1,5 +1,50 @@
 # MemRelay progress
 
+## P03 AI context and final transfer
+
+Version **0.9.0** enables Detailed, Balanced and Minimal from the same on-demand extraction, with Balanced selected initially. Raw still builds a local transcript. The existing preview, editing, composer insertion, clipboard, history and retry controls accept every mode. Changing modes keeps previously prepared drafts and edits for the current extraction. New generation uses the authenticated Django route and the configured OpenAI-compatible provider. The current local settings leave the provider and model unset.
+
+Confirming a copy or transfer saves the approved version and its outcome. AI generation stores usage metadata without storing the source transcript. Raw confirmation saves the original extracted messages. The normal dashboard offers viewing, copying and TXT or Markdown download. See the [generation limits and manual acceptance checklist](DEVELOPMENT.md#p03-production-extension).
+
+### Extraction verification
+
+P03 retains the existing production sweep. Its fixtures reproduced the original warning with missing overlap and a forced deadline, then verified the existing longer-window repair with a 156-message timeline, delayed prepends, native IDs, correct order and scroll restoration. The repaired fixture reports Best effort because it has no independent message count. The exact cause on the earlier signed-in site remains unverified. The standalone prototype and all three composer adapters match the recovery checkpoint.
+
+### Automated verification
+
+| Check | Result |
+| --- | --- |
+| Django tests and checks | 46 tests passed, system check clear, and no migration drift. |
+| Existing SQLite data | Migration `summaries.0003` passed on an in-memory copy with existing accounts, conversations, messages, summaries and outcomes identical. |
+| Raw, lifecycle, extraction and prototype tests | 30 tests passed. |
+| AI limits | Mocked chunking and consolidation covered all 156 messages of a synthetic transcript above 51,934 estimated input tokens with a configured 16,384-token window. |
+| P01/P02 packaged Chrome regression | All legacy scenarios passed, including auth, popup dimensions, all six Raw directions, composer verification, clipboard fallback and scoped recovery. Raw made zero provider calls. |
+| P03 packaged Chrome rerun | 6 tests passed, including the suite wrapper and adapter parity. The AI scenario verified cancellation, rate-limit recovery, three mode outputs, editing, all six AI transfer directions, approved Markdown download and save retry without additional composer writes. Session expiry returned to onboarding. |
+
+The browser checks ran in two passes. The full run passed the P01/P02 scenarios and exposed a P03 fixture assumption that multiline insertion emits exactly one input event. The focused P03 rerun verified exact composer text and unchanged event counts across save retry.
+
+The real provider and signed-in AI websites remain pending manual verification. The fixture provider incurs zero external API usage.
+
+### Screenshots
+
+These captures show the packaged sidebar running in disposable Chrome with synthetic site transcripts and a local fixture provider. They use the existing Obsidian Silver components from the [P03 reference](../design-reference/p03-overview.png). The preview displays literal Markdown for inspection before transfer.
+
+| Screen | Capture |
+| --- | --- |
+| Four modes | [Balanced selected](p03-screenshots/01-modes.png) |
+| Generation | [Waiting for the provider](p03-screenshots/02-generation.png) · [Rate-limit error](p03-screenshots/03-generation-error.png) |
+| Preview | [280 px](p03-screenshots/04-preview-280px.png) · [320 px](p03-screenshots/04-preview-320px.png) · [360 px](p03-screenshots/04-preview-360px.png) · [400 px](p03-screenshots/04-preview-400px.png) · [500 px](p03-screenshots/04-preview-500px.png) |
+| Editing | [Long synthetic draft](p03-screenshots/05-editor.png) |
+| Transfer | [Composer pending](p03-screenshots/06-transfer.png) · [Inserted, save needs retry](p03-screenshots/07-transfer-error.png) · [Saved and inserted](p03-screenshots/08-complete.png) |
+
+### Recovery checkpoints
+
+- `ac6c6a4` captured P02 before implementation.
+- `357aa19` added bounded AI handovers and confirmed history metadata.
+- `58bb5bd` verified the backend modes, failure responses, long input and history contract.
+- `6dc1109` connected sidebar generation, per-mode drafts and existing transfer recovery.
+- `f283f13` verified the exact AI draft and retry behavior in Chrome.
+
 ## P02 Raw context and cross-platform transfer
 
 The production extension now loads as **0.8.0** from [extension-p01](../extension-p01/). Raw preparation uses the redacted P01 extraction already in Chrome. The preview shows estimated tokens and requires explicit acknowledgment of partial coverage. Edits keep the original source messages intact, and **Done** returns the redacted draft for confirmation.
