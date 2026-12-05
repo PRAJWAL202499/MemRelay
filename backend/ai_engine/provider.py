@@ -43,7 +43,7 @@ def provider_configuration():
     return base_url, model, api_key
 
 
-def request_completion(config, system_prompt, historical_data, max_tokens):
+def request_completion(config, system_prompt, historical_data, max_tokens, *, timeout=TIMEOUT_SECONDS):
     base_url, model, api_key = config
     body = json.dumps({
         "model": model,
@@ -59,10 +59,19 @@ def request_completion(config, system_prompt, historical_data, max_tokens):
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
     )
     try:
-        with build_opener(NoRedirect()).open(request, timeout=TIMEOUT_SECONDS) as response:
+        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             data = response.read(MAX_RESPONSE_BYTES + 1)
     except HTTPError as error:
+        status = error.code
         error.close()
+        if status in (401, 403):
+            raise ProviderError("provider_auth", "The AI provider rejected its credentials. Check the Django provider key and access.") from None
+        if status == 404:
+            raise ProviderError("provider_model", "The AI endpoint or model is unavailable. Check the Django provider URL and model.") from None
+        if status == 429:
+            raise ProviderError("provider_rate_limit", "The AI provider reported a rate or quota limit. Try again later.", 429) from None
+        if status in (400, 413, 422):
+            raise ProviderError("provider_input", "The AI provider rejected the input or settings. Check the model and configured token limits.") from None
         raise ProviderError("provider_http_error", "The AI provider rejected the request.") from None
     except TimeoutError:
         raise ProviderError("provider_timeout", "The AI provider timed out.", 504) from None

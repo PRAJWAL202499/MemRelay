@@ -1,3 +1,6 @@
+from hashlib import sha256
+
+from django.core import signing
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework.decorators import api_view, authentication_classes
@@ -5,7 +8,8 @@ from rest_framework.response import Response
 
 from accounts.extension import ExtensionAuthentication
 from ai_engine.chunker import InputLimitError
-from ai_engine.pipeline import MAX_MESSAGES, MAX_TRANSCRIPT_CHARS, build_handover
+from ai_engine.handover import generate_handover
+from ai_engine.pipeline import MAX_MESSAGES, MAX_TRANSCRIPT_CHARS, transcript_tokens
 from ai_engine.provider import ProviderError
 from ai_engine.tokenizer import estimate_tokens
 from conversations.models import Conversation, Message, Platform
@@ -13,6 +17,17 @@ from transfers.models import TransferHistory
 
 from .models import Summary
 from .views import SummaryEditSerializer
+
+
+GENERATION_SALT = "memrelay.extension.generation"
+
+
+def source_key(data):
+    return [data[key] for key in ("source", "source_id", "mode")]
+
+
+def text_digest(text):
+    return sha256(text.encode("utf-8")).hexdigest()
 
 
 class SourceSerializer(serializers.Serializer):
@@ -30,6 +45,7 @@ class ExtractedMessage(serializers.Serializer):
 class GenerateSerializer(SourceSerializer):
     mode = serializers.ChoiceField(choices=[Summary.Mode.DETAILED, Summary.Mode.BALANCED, Summary.Mode.MINIMAL])
     messages = ExtractedMessage(many=True, allow_empty=False, max_length=MAX_MESSAGES)
+    coverage = serializers.ChoiceField(choices=Summary.Coverage.choices, required=False)
 
 
 class RawMessageSerializer(serializers.Serializer):
@@ -49,6 +65,7 @@ class SaveSerializer(SourceSerializer, SummaryEditSerializer):
     original_token_estimate = serializers.IntegerField(min_value=0, max_value=2**31 - 1)
     messages = RawMessageSerializer(many=True, required=False, allow_empty=False, max_length=100_000)
     clipboard_copied = serializers.BooleanField(required=False)
+    generation = serializers.CharField(max_length=4096, required=False)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -59,16 +76,27 @@ class SaveSerializer(SourceSerializer, SummaryEditSerializer):
     def validate(self, data):
         outcome = data["outcome"]
         copy = data["destination"] == "copy"
-        raw_workflow = "clipboard_copied" in data
+        workflow = "clipboard_copied" in data
+        raw = data["mode"] == Summary.Mode.RAW
         if data["destination"] == data["source"] or (copy and outcome not in (
             TransferHistory.Outcome.PENDING, TransferHistory.Outcome.COPIED, TransferHistory.Outcome.FAILED,
         )) or (not copy and outcome == TransferHistory.Outcome.COPIED):
             raise serializers.ValidationError("The destination and outcome do not match this transfer.")
-        if (raw_workflow or outcome == TransferHistory.Outcome.PENDING) and (
-            not raw_workflow or data["mode"] != Summary.Mode.RAW or "messages" not in data or
-            (copy and data["clipboard_copied"])
-        ):
-            raise serializers.ValidationError("Send the extracted messages and clipboard status for a Raw transfer.")
+        if (outcome == TransferHistory.Outcome.PENDING and not workflow) or (copy and data.get("clipboard_copied")):
+            raise serializers.ValidationError("The clipboard status does not match this transfer.")
+        if raw and workflow and "messages" not in data:
+            raise serializers.ValidationError("Send the extracted messages for a Raw transfer.")
+        if "generation" in data:
+            try:
+                generation = signing.loads(data["generation"], salt=GENERATION_SALT)
+                if raw or generation["owner"] != self.context["owner"].pk or generation["source"] != source_key(data):
+                    raise signing.BadSignature
+            except signing.BadSignature:
+                raise serializers.ValidationError({"generation": "This generation does not match the source or account."}) from None
+            data["original_token_estimate"] = generation["original"]
+            data["generation_metadata"] = dict(generation["metadata"], edited=generation["digest"] != text_digest(data["text"]))
+        elif workflow and not raw:
+            raise serializers.ValidationError({"generation": "Send the generation receipt for this AI transfer."})
         if "messages" in data:
             rows = data["messages"]
             if data["mode"] != Summary.Mode.RAW or len(rows) != data["message_count"]:
@@ -85,33 +113,42 @@ class SaveSerializer(SourceSerializer, SummaryEditSerializer):
 @api_view(["POST"])
 @authentication_classes([ExtensionAuthentication])
 def generate(request):
+    if isinstance(request.data, dict) and isinstance(request.data.get("messages"), list):
+        rows = request.data["messages"]
+        if len(rows) > MAX_MESSAGES or sum(
+            len(row["content"]) for row in rows if isinstance(row, dict) and isinstance(row.get("content"), str)
+        ) > MAX_TRANSCRIPT_CHARS:
+            return Response({"detail": "This conversation exceeds the AI limit of 1,000 messages or 500,000 characters. Choose Raw."}, status=413)
     form = GenerateSerializer(data=request.data)
     form.is_valid(raise_exception=True)
     data = form.validated_data
     messages = [dict(message, id=index) for index, message in enumerate(data["messages"], 1)]
-    if sum(len(message["content"]) for message in messages) > MAX_TRANSCRIPT_CHARS:
-        return Response({"detail": "This conversation exceeds the AI input limit. Choose Raw or extract a shorter conversation."}, status=413)
-    # This object supplies metadata and usage ownership without storing the source transcript.
-    conversation = Conversation(owner=request.user, platform=data["source"], title=data["title"])
     try:
-        text, original, output, warnings = build_handover(
-            conversation, messages, data["mode"], "",
-            capture_warning="Based on the extracted conversation. Unloaded or unsupported content may be missing.",
-        )
+        text, metadata = generate_handover(request.user, messages, data["mode"])
     except InputLimitError as error:
         return Response({"detail": str(error)}, status=413)
     except ProviderError as error:
-        return Response({"detail": f"{error} Retry or choose Raw."}, status=error.status)
+        return Response({"code": error.code, "detail": f"{error} Retry or choose Raw."}, status=error.status)
+    original = transcript_tokens(messages)
+    output = estimate_tokens(text)
+    generation = signing.dumps({
+        "owner": request.user.pk, "source": source_key(data), "original": original, "digest": text_digest(text),
+        "metadata": dict(metadata, generated_token_estimate=output),
+    }, salt=GENERATION_SALT)
     return Response({
         "text": text, "original_token_estimate": original, "output_token_estimate": output,
-        "warnings": warnings,
+        "generation": generation,
+        "warnings": [
+            "Only the available portion was extracted." if data.get("coverage") == Summary.Coverage.PARTIAL
+            else "Based on the extracted conversation. Unloaded or unsupported content may be missing."
+        ],
     })
 
 
 @api_view(["POST"])
 @authentication_classes([ExtensionAuthentication])
 def save(request):
-    form = SaveSerializer(data=request.data)
+    form = SaveSerializer(data=request.data, context={"owner": request.user})
     form.is_valid(raise_exception=True)
     data = form.validated_data
     with transaction.atomic():
@@ -161,6 +198,7 @@ def save(request):
                 extracted_message_count=data["message_count"], coverage=data["coverage"],
                 original_token_estimate=data["original_token_estimate"],
                 output_token_estimate=estimate_tokens(data["text"]),
+                generation_metadata=data.get("generation_metadata", {}),
             )
             transfer = summary.transfers.create(destination=data["destination"], outcome=data["outcome"])
         if data.get("clipboard_copied"):

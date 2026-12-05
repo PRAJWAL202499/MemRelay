@@ -28,6 +28,7 @@ class Summary(models.Model):
     source_title = models.CharField(max_length=255, blank=True)
     extracted_message_count = models.PositiveIntegerField(null=True)
     coverage = models.CharField(max_length=16, choices=Coverage.choices, blank=True)
+    generation_metadata = models.JSONField(default=dict, blank=True)
 
     @property
     def title(self):
