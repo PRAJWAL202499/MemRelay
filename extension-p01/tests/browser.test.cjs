@@ -18,6 +18,7 @@ const sites = {
 };
 const python = process.env.MEMRELAY_TEST_PYTHON ?? path.join(root, ".venv", "Scripts", "python.exe");
 const screenshotDir = process.env.MEMRELAY_P01_SCREENSHOTS ? path.resolve(process.env.MEMRELAY_P01_SCREENSHOTS) : null;
+const p02Screenshots = process.env.MEMRELAY_P02_SCREENSHOTS ? path.resolve(process.env.MEMRELAY_P02_SCREENSHOTS) : null;
 const django = "import os,sys; os.environ['DJANGO_SETTINGS_MODULE']='config.settings'; " +
   "from django.conf import settings; settings.DATABASES['default']['NAME']=os.environ['MEMRELAY_FIXTURE_DB']; " +
   "from django.core.management import color; color.supports_color=lambda: False; " +
@@ -44,6 +45,12 @@ async function getScreenshot(page, name, locator) {
   if (!screenshotDir) return;
   await fs.mkdir(screenshotDir, { recursive: true });
   await (locator ?? page).screenshot({ path: path.join(screenshotDir, name + ".png"), animations: "disabled" });
+}
+
+async function p02Shot(page, name) {
+  if (!p02Screenshots) return;
+  await fs.mkdir(p02Screenshots, { recursive: true });
+  await page.screenshot({ path: path.join(p02Screenshots, name + ".png"), animations: "disabled" });
 }
 
 function row(platform, i, partial, blank) {
@@ -82,19 +89,56 @@ function chat(platform, url) {
     <p>Synthetic browser fixture</p>`;
 }
 
+function newChat(platform, behavior) {
+  const editors = {
+    chatgpt: '<div id="prompt-textarea"><div class="ProseMirror" contenteditable="true" role="textbox"><p><br></p></div></div>',
+    claude: '<div class="ProseMirror" data-testid="chat-input" contenteditable="true" role="textbox"><p><br></p></div>',
+    gemini: '<rich-textarea><div class="ql-editor" contenteditable="true" role="textbox"><p><br></p></div></rich-textarea>'
+  };
+  const send = platform === "gemini" ? "Send prompt" : "Send message";
+  return `<!doctype html><title>Synthetic destination</title>
+    <style>form{width:80%;min-height:100px} [contenteditable]{min-height:80px;white-space:pre-wrap}</style>
+    <form></form><script>
+      const mode = ${JSON.stringify(behavior)};
+      const form = document.querySelector("form");
+      window.inputCount = 0;
+      window.submissions = 0;
+      let accept;
+      form.addEventListener("submit", event => { event.preventDefault(); window.submissions++; });
+      form.addEventListener("input", event => {
+        window.inputCount++;
+        if (${platform === "chatgpt"} && window.inputCount === 1) {
+          setTimeout(() => { if (event.target.isConnected) event.target.replaceWith(event.target.cloneNode(true)); }, 100);
+        }
+        clearTimeout(accept);
+        accept = setTimeout(() => {
+          const editor = form.querySelector("[contenteditable]");
+          // The fixture editor's document is a sequence of paragraph nodes.
+          window.appText = Array.from(editor.children, paragraph => paragraph.textContent).join("\\n").replaceAll("\\u00a0", " ");
+          if (mode !== "unverified") form.querySelector("button").disabled = false;
+        }, 480);
+      });
+      setTimeout(() => {
+        form.innerHTML = ${JSON.stringify(editors[platform] + `<button data-testid="send-button" aria-label="${send}" disabled>Send</button>`)};
+        if (mode === "occupied") form.querySelector("[contenteditable]").textContent = "Existing draft";
+      }, mode === "delayed" ? 1800 : 150);
+    </script>`;
+}
+
 test("production keeps the prototype platform adapters and DOM readers", async () => {
   const adapterSource = async (folder) =>
     (await fs.readFile(path.join(folder, "extractor.js"), "utf8")).split("  function waitForTranscript")[0];
   assert.equal(await adapterSource(extension), await adapterSource(path.join(root, "prototype")));
 });
 
-test("P01 unpacked extension and real Django handoff in disposable Chrome", { timeout: 150_000 }, async (t) => {
+test("P01 and P02 unpacked extension with real Django in disposable Chrome", { timeout: 360_000 }, async (t) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "memrelay-p01-"));
   const dist = path.join(temp, "extension");
   const port = await availablePort();
   const website = `http://127.0.0.1:${port}`;
   const dbEnv = { ...process.env, MEMRELAY_FIXTURE_DB: path.join(temp, "fixture.sqlite3"),
-    DJANGO_DEBUG: "True", DJANGO_ALLOWED_HOSTS: "127.0.0.1", DJANGO_COLORS: "nocolor" };
+    DJANGO_DEBUG: "True", DJANGO_ALLOWED_HOSTS: "127.0.0.1", DJANGO_COLORS: "nocolor",
+    MEMRELAY_AI_BASE_URL: "", MEMRELAY_AI_API_KEY: "", MEMRELAY_AI_MODEL: "" };
   const backend = path.join(root, "backend");
   let server;
   let context;
@@ -123,7 +167,12 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
   await fs.cp(extension, dist, { recursive: true, filter: (file) => !file.endsWith(path.sep + "tests") });
   for (const name of ["api.js", "sidebar.html"]) {
     const file = path.join(dist, name);
-    await fs.writeFile(file, (await fs.readFile(file, "utf8")).replaceAll("http://127.0.0.1:8000", website));
+    let content = (await fs.readFile(file, "utf8")).replaceAll("http://127.0.0.1:8000", website);
+    if (name === "api.js") content = content.replace("  const headers = {};", `
+      (globalThis.fixtureApiCalls ??= []).push(route);
+      if (route === "history" && globalThis.fixtureSaveBlocked) throw new Error("Synthetic network failure");
+      const headers = {};`);
+    await fs.writeFile(file, content);
   }
 
   context = await chromium.launchPersistentContext(path.join(temp, "profile"), {
@@ -136,12 +185,15 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
   context.on("request", (request) => {
     if (request.url().startsWith(website + "/api/extension/")) appCalls.push(new URL(request.url()).pathname);
   });
+  let destinationBehavior = "normal";
   await context.route("https://**/*", (route) => {
     const url = new URL(route.request().url());
     const platform = Object.keys(sites).find((name) => new URL(sites[name]).origin === url.origin);
-    return route.fulfill({
-      contentType: "text/html", body: platform && platform !== "unsupported" ? chat(platform, url) : "<!doctype html><title>Unsupported fixture</title>"
-    });
+    const newConversation = (platform === "chatgpt" && url.pathname === "/") ||
+      (platform === "claude" && url.pathname === "/new") || (platform === "gemini" && url.pathname === "/app");
+    const body = newConversation ? newChat(platform, destinationBehavior) :
+      platform && platform !== "unsupported" ? chat(platform, url) : "<!doctype html><title>Unsupported fixture</title>";
+    return route.fulfill({ contentType: "text/html", body });
   });
   const ai = context.pages()[0];
   await ai.goto(sites.chatgpt);
@@ -341,11 +393,13 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
     await panel.getByRole("button", { name: "Edit context" }).click();
     await panel.locator("#edit-text").fill("cancel these edits");
     await panel.getByRole("button", { name: "Cancel edits" }).click();
+    await heading("Ready to continue.").waitFor();
     assert.equal(await panel.locator("#preview-text").textContent(), prepared);
     await panel.getByRole("button", { name: "Edit context" }).click();
     const edited = "日本語\n\n~~~js\n  const n = 1;\n~~~\npassword=fixture-edit";
     await panel.locator("#edit-text").fill(edited);
     await panel.getByRole("button", { name: "Done" }).click();
+    await heading("Ready to continue.").waitFor();
     assert.equal(await panel.locator("#preview-text").textContent(), edited.replace("fixture-edit", "[REDACTED]"));
     assert.match(await panel.locator("#preview-notice").innerText(), /Recognized secrets were redacted/);
     assert.deepEqual((await run()).transcript, retained.transcript);
@@ -453,6 +507,241 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
     await ai.locator("#memrelay-shortcut").waitFor({ state: "detached" });
   });
 
+  async function preview(source, target, width = 360, shot = null) {
+    await panel.setViewportSize({ width, height: 690 });
+    await ai.goto(sites[source]);
+    await ai.bringToFront();
+    await detected();
+    await panel.locator("#destination").click();
+    await panel.getByRole("option", { name: target, exact: true }).click();
+    await extract().click();
+    await heading("Prepare your context.").waitFor();
+    const original = await run();
+    const acknowledge = panel.locator("#partial-confirm");
+    if (await acknowledge.isVisible()) await acknowledge.check();
+    if (shot) await p02Shot(panel, shot);
+    await panel.getByRole("button", { name: "Prepare raw context" }).click();
+    await heading("Ready to continue.").waitFor();
+    return original;
+  }
+
+  function visibleLayout() {
+    return panel.evaluate(() => {
+      const main = document.querySelector("main");
+      const footer = document.querySelector("footer").getBoundingClientRect();
+      return main.scrollWidth === main.clientWidth && document.documentElement.scrollWidth <= innerWidth &&
+        main.getBoundingClientRect().bottom <= footer.top && footer.bottom <= innerHeight;
+    });
+  }
+
+  async function beginDestination(target, behavior = "normal") {
+    destinationBehavior = behavior;
+    const opened = context.waitForEvent("page");
+    await panel.getByRole("button", { name: "Continue with " + target }).click();
+    return opened;
+  }
+
+  async function restart(destinationPage) {
+    await panel.getByRole("button", { name: "Start another transfer" }).click();
+    await heading("Continue anywhere.").waitFor();
+    await destinationPage?.close();
+    assert.equal(await run(), undefined);
+  }
+
+  async function cleanupTransferFixture() {
+    await worker.evaluate(async () => {
+      globalThis.fixtureSaveBlocked = false;
+      if ((await chrome.storage.session.get("extractionRun")).extractionRun?.workflow) {
+        await chrome.storage.session.remove("extractionRun");
+      }
+    });
+    for (const page of context.pages()) {
+      if (page !== ai && ["https://chatgpt.com/", "https://claude.ai/new", "https://gemini.google.com/app"].includes(page.url())) {
+        await page.close();
+      }
+    }
+  }
+
+  const crossPlatform = [
+    ["chatgpt", "Claude"], ["chatgpt", "Gemini"], ["claude", "ChatGPT"],
+    ["claude", "Gemini"], ["gemini", "ChatGPT"], ["gemini", "Claude"]
+  ];
+  const editedText = "日本語 🌱\n\n**Keep Markdown**\n\n```python\n    print('one  two')\n```\n\n";
+  await t.test("Raw preview, editing and all six destination combinations", async (scenario) => {
+    scenario.after(cleanupTransferFixture);
+    assert.equal(await worker.evaluate(() => (globalThis.fixtureApiCalls ?? []).includes("history")), false);
+    for (const [index, [source, target]] of crossPlatform.entries()) {
+      const original = await preview(source, target, index === 0 ? 280 : index === 1 ? 500 : 360,
+        index === 0 ? "01-raw-narrow" : index === 2 ? "01-raw" : null);
+      assert.ok(await visibleLayout());
+      const raw = await panel.locator("#preview-text").textContent();
+      let cursor = 0;
+      for (const message of original.transcript.messages) {
+        const turn = `## ${message.role === "user" ? "User" : "Assistant"}\n\n${message.content}`;
+        const offset = raw.indexOf(turn, cursor);
+        assert.ok(offset >= cursor);
+        cursor = offset + turn.length;
+      }
+      if (index === 1) {
+        await p02Shot(panel, "02-preview-wide");
+        await panel.setViewportSize({ width: 360, height: 690 });
+        await p02Shot(panel, "02-preview");
+      }
+      await panel.getByRole("button", { name: "Edit context" }).click();
+      const approved = target === "ChatGPT" && source === "gemini" ?
+        editedText + ("Large transcript segment. ".repeat(20) + "\n").repeat(80) : editedText;
+      await panel.locator("#edit-text").fill(approved);
+      assert.ok(await visibleLayout());
+      if (index === 0) {
+        await panel.setViewportSize({ width: 360, height: 620 });
+        await panel.locator("#edit-text").evaluate((node) => { node.scrollTop = 0; });
+        await p02Shot(panel, "03-editor");
+      }
+      if (index === 1) {
+        await waitFor(async () => (await run()).workflow.editText === approved, "Editor draft was not retained");
+        await panel.reload();
+        await heading("Edit your context.").waitFor();
+        assert.equal(await panel.locator("#edit-text").inputValue(), approved);
+      }
+      await panel.getByRole("button", { name: "Done" }).click();
+      await heading("Ready to continue.").waitFor();
+      assert.ok(await panel.locator("#preview-text").textContent() === approved, "Preview must preserve the approved edit");
+      const destinationPage = await beginDestination(target, index === 0 ? "delayed" : "normal");
+      if (index === 0) {
+        await heading("Moving your context.").waitFor();
+        await panel.getByText("Waiting for composer", { exact: true }).waitFor();
+        assert.ok(await visibleLayout());
+        await p02Shot(panel, "04-progress");
+        await panel.close();
+        panel = await context.newPage();
+        await panel.setViewportSize({ width: 360, height: 620 });
+        await panel.goto(base + "sidebar.html");
+        await destinationPage.bringToFront();
+      }
+      await heading("You’re all set.").waitFor();
+      const state = await run();
+      assert.ok(state.workflow.savedId);
+      assert.equal(state.transcript, undefined);
+      assert.equal(state.workflow.text, undefined);
+      assert.equal(await panel.locator("#preview-text").textContent(), "");
+      assert.ok(await visibleLayout());
+      assert.ok(await destinationPage.evaluate(() => window.inputCount > 0 && window.submissions === 0));
+      assert.ok(await destinationPage.evaluate(() => window.appText) === approved, "Fixture editor must receive the exact approved text");
+      if (index === 0) {
+        await p02Shot(panel, "05-complete");
+        const dashboard = context.waitForEvent("page");
+        await panel.locator("#complete").getByRole("link", { name: "Open dashboard" }).click();
+        const history = await dashboard;
+        await history.waitForURL(website + "/dashboard/");
+        await history.goto(website + "/conversations/");
+        await history.getByRole("link", { name: "MemRelay development" }).click();
+        await history.getByText("password=[REDACTED]", { exact: true }).waitFor();
+        assert.equal(await history.locator(".message-card").count(), original.stats.total);
+        await history.goto(website + "/summaries/" + state.workflow.savedId + "/");
+        const download = await history.request.get(website + "/summaries/" + state.workflow.savedId + "/download/md/");
+        assert.equal(await download.text(), approved);
+        await history.close();
+      }
+      await restart(destinationPage);
+    }
+  });
+
+  await t.test("separate insertion and save failures with scoped retries", async (scenario) => {
+    scenario.after(cleanupTransferFixture);
+    await preview("gemini", "ChatGPT");
+    await worker.evaluate(() => { globalThis.fixtureSaveBlocked = true; });
+    const destinationPage = await beginDestination("ChatGPT");
+    await heading("Couldn’t save your history.").waitFor();
+    assert.equal(await panel.locator("#error-summary").getByText("Inserted", { exact: true }).count(), 1);
+    const insertedEvents = await destinationPage.evaluate(() => window.inputCount);
+    assert.ok(insertedEvents > 0);
+    await worker.evaluate(() => { globalThis.fixtureSaveBlocked = false; });
+    await panel.getByRole("button", { name: "Retry save" }).click();
+    await heading("You’re all set.").waitFor();
+    assert.equal(await destinationPage.evaluate(() => window.inputCount), insertedEvents);
+    await restart(destinationPage);
+
+    await preview("claude", "ChatGPT");
+    const unverified = await beginDestination("ChatGPT", "unverified");
+    await heading("Couldn’t verify insertion.").waitFor();
+    assert.equal(await panel.locator("#error-summary").getByText("Saved", { exact: true }).count(), 1);
+    await p02Shot(panel, "06-error");
+    for (const width of [280, 500]) {
+      await panel.setViewportSize({ width, height: 560 });
+      assert.ok(await visibleLayout());
+      await panel.getByRole("button", { name: "Retry insertion" }).focus();
+    }
+    await panel.setViewportSize({ width: 360, height: 690 });
+    const savedId = (await run()).workflow.savedId;
+    const unverifiedEvents = await unverified.evaluate(() => window.inputCount);
+    assert.ok(unverifiedEvents > 0);
+    await unverified.locator("button[aria-label='Send message']").evaluate((button) => { button.disabled = false; });
+    await panel.getByRole("button", { name: "Retry insertion" }).click();
+    await heading("You’re all set.").waitFor();
+    assert.equal((await run()).workflow.savedId, savedId);
+    assert.deepEqual(await unverified.evaluate(() => [window.inputCount, window.submissions]), [unverifiedEvents, 0]);
+    await restart(unverified);
+
+    await preview("claude", "Gemini");
+    await worker.evaluate(() => { globalThis.fixtureSaveBlocked = true; });
+    const closed = await beginDestination("Gemini", "delayed");
+    await closed.close();
+    await heading("The destination tab closed.").waitFor();
+    assert.match(await panel.locator("#transfer-error-detail").innerText(), /website didn’t acknowledge/);
+    await worker.evaluate(() => { globalThis.fixtureSaveBlocked = false; });
+    await panel.getByRole("button", { name: "Retry save" }).click();
+    await panel.locator("#error-summary").getByText("Saved", { exact: true }).waitFor();
+    destinationBehavior = "normal";
+    const nextTab = context.waitForEvent("page");
+    await panel.getByRole("button", { name: "Retry insertion" }).click();
+    const reopened = await nextTab;
+    await heading("You’re all set.").waitFor();
+    await restart(reopened);
+  });
+
+  await t.test("clipboard success, selectable fallback and occupied drafts", async (scenario) => {
+    scenario.after(cleanupTransferFixture);
+    await preview("chatgpt", "Copy context");
+    const approved = await panel.locator("#preview-text").textContent();
+    await panel.evaluate(() => {
+      const native = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = async (value) => {
+        if (!window.allowFixtureCopy) throw new DOMException("Synthetic clipboard denial", "NotAllowedError");
+        await native(value);
+        window.lastCopied = value;
+      };
+    });
+    await panel.getByRole("button", { name: "Copy context" }).click();
+    await heading("Couldn’t copy your context.").waitFor();
+    assert.equal(await panel.locator("#manual-text").inputValue(), approved);
+    const savedId = (await run()).workflow.savedId;
+    await panel.evaluate(() => { window.allowFixtureCopy = true; });
+    await panel.bringToFront();
+    await panel.getByRole("button", { name: "Copy context" }).click();
+    await heading("You’re all set.").waitFor();
+    assert.equal(await panel.evaluate(() => window.lastCopied), approved);
+    assert.equal((await run()).workflow.savedId, savedId);
+    await restart();
+
+    await preview("chatgpt", "Claude");
+    const occupied = await beginDestination("Claude", "occupied");
+    await heading("The composer already has a draft.").waitFor();
+    assert.equal(await occupied.locator("[contenteditable]").innerText(), "Existing draft");
+    assert.equal(await occupied.evaluate(() => window.inputCount), 0);
+    await panel.bringToFront();
+    await panel.getByRole("button", { name: "Copy context" }).click();
+    await panel.locator("#error-summary").getByText("Copied", { exact: true }).waitFor();
+    assert.equal(await occupied.evaluate(() => window.submissions), 0);
+    await restart(occupied);
+    const calls = await worker.evaluate(() => globalThis.fixtureApiCalls);
+    assert.ok(calls.includes("history"));
+    assert.ok(calls.every((route) => ["start", "redeem", "session", "history"].includes(route)));
+    const usage = execFileSync(python, ["-c", django, "manage.py", "shell", "-c",
+      "from dev_dashboard.models import AIRequestLog; print(AIRequestLog.objects.count())"
+    ], { cwd: backend, env: dbEnv, stdio: "pipe", encoding: "utf8" });
+    assert.equal(usage.trim().split(/\r?\n/).at(-1), "0");
+  });
+
   await t.test("expired sessions return to onboarding and clear temporary extraction", async () => {
     execFileSync(python, ["-c", django, "manage.py", "shell", "-c",
       "from accounts.models import ExtensionSession; from django.utils import timezone; ExtensionSession.objects.update(expires_at=timezone.now())"
@@ -461,7 +750,7 @@ test("P01 unpacked extension and real Django handoff in disposable Chrome", { ti
     assert.equal(await run(), undefined);
     assert.deepEqual(await toolbar(), { popup: base + "popup.html", opensPanel: false });
     await getScreenshot(panel, "18-session-expired");
-    assert.ok(appCalls.every((url) => /\/(start|redeem|session)\/$/.test(url)), appCalls.join(", "));
+    assert.ok(appCalls.every((url) => /\/(start|redeem|session|history)\/$/.test(url)), appCalls.join(", "));
     assert.deepEqual(errors, []);
   });
 });

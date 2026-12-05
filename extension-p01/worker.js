@@ -1,7 +1,8 @@
 import { authState, cachedAuth, checkWebsiteTab, startAuth } from "./auth.js";
 import { cancelRun, cleanRuns, prepareRun, receiveRunEvent, reviewRun, runForSource, startRun,
-  tabChanged, workflowForWindow } from "./runs.js";
+  tabChanged, windowClosed, workflowForWindow } from "./runs.js";
 import { identifySource, platformFor } from "./source.js";
+import { confirmTransfer, recordClipboard, recoverTransfer, retryTransfer } from "./transfer.js";
 
 const session = chrome.storage.session;
 const alarm = "memrelay-session";
@@ -13,7 +14,10 @@ function track(promise, component) {
 
 async function maintain() {
   if (!(await chrome.alarms.get(alarm))) await chrome.alarms.create(alarm, { periodInMinutes: 0.5 });
-  await Promise.all([authState(), cleanRuns()]);
+  const [auth, run] = await Promise.all([authState(), cleanRuns()]);
+  if (["connected", "offline"].includes(auth.phase) && run?.workflow) {
+    recoverTransfer(run.windowId, run.id, run.workflow);
+  }
 }
 
 async function pageRequest(message) {
@@ -21,19 +25,31 @@ async function pageRequest(message) {
   if (message.type === "auth:start") return startAuth(message.register === true);
   const auth = await authState(message.type === "extract:start");
   if (message.type === "sidebar:state") {
+    if (["connected", "offline"].includes(auth.phase)) {
+      const active = await workflowForWindow(message.windowId, message.textVersion);
+      if (active) {
+        recoverTransfer(message.windowId, active.run.id, active.workflow);
+        return { auth, ...active };
+      }
+    }
     if (auth.phase !== "connected") return { auth };
-    const active = await workflowForWindow(message.windowId, message.textVersion);
-    if (active) return { auth, ...active };
     const source = await identifySource(message.windowId);
     const run = await runForSource(source);
     const { highlight } = await session.get("highlight");
     return { auth, source, run, highlight: highlight?.windowId === message.windowId ? highlight.at : null };
   }
+  if (["connected", "offline"].includes(auth.phase)) {
+    if (message.type === "raw:review") return reviewRun(message.windowId, message.runId, message.action, message.text, message.modified);
+    if (message.type === "raw:confirm") return confirmTransfer(message.windowId, message.runId);
+    if (message.type === "raw:retry") return retryTransfer(message.windowId, message.runId, message.action);
+    if (message.type === "raw:clipboard") {
+      return recordClipboard(message.windowId, message.runId, message.ticket, message.success === true);
+    }
+  }
   if (auth.phase !== "connected") return { ok: false, code: "session_required" };
   if (message.type === "extract:start") return startRun(message.windowId, message.source, message.destination);
   if (message.type === "extract:cancel") return cancelRun(message.runId);
   if (message.type === "raw:prepare") return prepareRun(message.windowId, message.runId, message.acceptPartial);
-  if (message.type === "raw:review") return reviewRun(message.windowId, message.runId, message.action, message.text);
   return { ok: false, code: "unknown_request" };
 }
 
@@ -74,6 +90,7 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (change.url) track(tabChanged(tabId, change.url), "source navigation cleanup");
 });
 chrome.tabs.onRemoved.addListener((tabId) => track(tabChanged(tabId), "source tab cleanup"));
+chrome.windows.onRemoved.addListener((windowId) => track(windowClosed(windowId), "window cleanup"));
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === alarm) track(maintain(), "session maintenance");
 });

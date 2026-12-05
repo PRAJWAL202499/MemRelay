@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "MemRelay",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "minimum_chrome_version": "127",
-  "description": "Extract the active AI conversation on demand.",
-  "permissions": ["alarms", "sidePanel", "scripting", "storage"],
+  "description": "Prepare and transfer context from your active AI conversation.",
+  "permissions": ["alarms", "sidePanel", "scripting", "storage", "clipboardWrite"],
   "host_permissions": [
     "http://127.0.0.1/*", "https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*"
   ],

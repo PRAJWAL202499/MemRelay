@@ -1,5 +1,5 @@
 import { activeTab, contentMessage, identifySource, sameSource } from "./source.js";
-import { estimate, expiry, prepareRaw, reviewEdit } from "./raw.js";
+import { estimate, expiry, prepareRaw, reviewEdit, sanitizeText } from "./raw.js";
 
 const session = chrome.storage.session;
 const extractionTimeoutMs = 180_000;
@@ -142,8 +142,11 @@ async function finish(run, result) {
 export const cleanRuns = () => serialize(read);
 
 function workflowView(run, knownText) {
-  const { text, ...workflow } = run.workflow;
-  if (knownText !== workflow.textVersion && typeof text === "string") workflow.text = text;
+  const { text, editText, ...workflow } = run.workflow;
+  if (knownText !== workflow.textVersion && typeof text === "string") {
+    workflow.text = text;
+    if (typeof editText === "string") workflow.editText = editText;
+  }
   return { run: view(run), workflow };
 }
 
@@ -180,11 +183,15 @@ export const prepareRun = (windowId, id, acceptPartial) => serialize(async () =>
   }
   run.workflow.phase = "preview";
   run.expiresAt = expiry();
-  await save(run);
+  try {
+    await save(run);
+  } catch {
+    return { ok: false, code: "retention_failed" };
+  }
   return { ok: true, ...workflowView(run) };
 });
 
-export const reviewRun = (windowId, id, action, text) => updateWorkflow(windowId, id, async (run, commit) => {
+export const reviewRun = (windowId, id, action, text, modified) => updateWorkflow(windowId, id, async (run, commit) => {
   const draft = run.workflow;
   if (action === "discard" && ["preview", "editor", "results"].includes(draft.phase)) {
     await session.remove("extractionRun");
@@ -192,18 +199,29 @@ export const reviewRun = (windowId, id, action, text) => updateWorkflow(windowId
   }
   if (draft.phase === "preview" && ["editor", "results"].includes(action)) {
     draft.phase = action;
+  } else if (draft.phase === "editor" && action === "draft" && typeof text === "string") {
+    const sanitized = sanitizeText(text);
+    if (sanitized === draft.text) delete draft.editText;
+    else draft.editText = sanitized;
+    draft.editRedacted = modified === true || sanitized !== text;
   } else if (draft.phase === "editor" && ["done", "cancel"].includes(action)) {
     if (action === "done") {
       const result = reviewEdit(text);
       if (!result.ok) return result;
-      Object.assign(draft, { text: result.text, redacted: result.redacted,
+      Object.assign(draft, { text: result.text, redacted: result.redacted || modified === true,
         tokens: estimate(result.text), textVersion: crypto.randomUUID() });
     }
+    delete draft.editText;
+    delete draft.editRedacted;
     draft.phase = "preview";
   } else {
     return { ok: false, code: "workflow_ended" };
   }
-  return commit();
+  try {
+    return await commit();
+  } catch {
+    return { ok: false, code: "retention_failed" };
+  }
 });
 
 export const clearRuns = () => serialize(async () => {
@@ -221,4 +239,9 @@ export const tabChanged = (tabId, url) => serialize(async () => {
     await contentMessage(tabId, { type: "content:cancel", runId: run.id }).catch(() => {});
   }
   await session.remove("extractionRun");
+});
+
+export const windowClosed = (windowId) => serialize(async () => {
+  const run = await read();
+  if (run?.windowId === windowId) await session.remove("extractionRun");
 });

@@ -2,6 +2,7 @@ import "./redaction.js";
 
 export const expiry = () => Date.now() + 30 * 60_000;
 const redact = globalThis.MemRelay.redact;
+export const sanitizeText = (text) => redact(text);
 
 export function prepareRaw({ title, messages }) {
   const turns = messages.map(({ role, content }) =>

@@ -1,4 +1,6 @@
 import { $, icon, platformIcon, platforms, request, text } from "./ui.js";
+import { renderTransfer } from "./transfer-ui.js";
+import { sanitizeText } from "./raw.js";
 
 const descriptions = {
   extractor_missing: "The conversation extractor did not load. Refresh the AI tab and try again.",
@@ -14,13 +16,15 @@ const descriptions = {
   extractor_failed: "The extractor could not read this conversation. Let the page finish loading and retry.",
   start_failed: "Chrome could not start the extractor. Refresh the conversation and retry.",
   interrupted: "The conversation tab or the extraction connection was interrupted. Refresh the tab and retry.",
-  retention_failed: "The transcript could not fit in Chrome’s temporary storage. Try a shorter conversation.",
+  retention_failed: "Chrome’s temporary storage could not hold this context. Try a shorter conversation or edit.",
   session_required: "Reconnect to MemRelay before extracting.",
   worker_request: "MemRelay could not complete the request. Try again.",
   workflow_active: "Finish or discard the prepared context in its original browser window.",
   workflow_ended: "This context expired. Extract the conversation again.",
   partial_required: "Confirm that the transcript is partial before preparing it.",
-  empty_context: "Enter some context before finishing your edits."
+  empty_context: "Enter some context before finishing your edits.",
+  transfer_active: "This transfer is already in progress.",
+  session_required: "Reconnect to MemRelay to continue."
 };
 const stages = {
   detecting: "Detecting conversation",
@@ -58,6 +62,9 @@ let highlightTimer;
 let focusOnNextScreen = false;
 let workflow;
 let reviewing = false;
+let editTimer;
+let editNotice = false;
+let dirtyEdit = false;
 
 function show(next) {
   if (screen === next) return;
@@ -70,7 +77,7 @@ function show(next) {
   focusOnNextScreen = false;
 }
 
-function renderAuth(auth) {
+function renderAuth(auth, keepWorkflow = false) {
   const labels = {
     connected: ["Connected"],
     "signed-out": ["Signed out", "Sign in to continue.", "Connect your MemRelay account on the website.", "Sign in"],
@@ -82,7 +89,7 @@ function renderAuth(auth) {
   $("connection").dataset.phase = phase;
   text("connection", label);
   $("settings").hidden = phase !== "connected" && phase !== "offline";
-  if (phase !== "connected") {
+  if (phase !== "connected" && !keepWorkflow) {
     if (authPhase !== phase) {
       if (phase === "pending") {
         const spinner = document.createElement("span");
@@ -226,11 +233,14 @@ function renderMode() {
 }
 
 function setWorkflow(next, nextRun) {
-  if (next && workflow?.textVersion === next.textVersion && !("text" in next)) next.text = workflow.text;
+  if (next?.textVersion && workflow?.textVersion === next.textVersion && !("text" in next)) next.text = workflow.text;
   workflow = next;
   if (nextRun) run = nextRun;
-  if (!workflow) {
+  if (!workflow?.text) {
+    clearTimeout(editTimer);
+    dirtyEdit = false;
     $("edit-text").value = "";
+    $("manual-text").value = "";
     text("preview-text", "");
   }
 }
@@ -248,19 +258,25 @@ function renderWorkflow() {
     if (workflow.redacted) notices.push("Recognized secrets were redacted. Review the updated context.");
     text("preview-notice", notices.join(" "));
     text("confirm-label", run.destination === "copy" ? "Copy context" : `Continue with ${platforms[run.destination]}`);
+    text("confirm-note", run.destination === "copy" ? "Copies the approved text to your clipboard." :
+      "Send the message yourself when you’re ready.");
     $("edit-context").disabled = reviewing;
     $("change-mode").disabled = reviewing;
     $("preview-back").disabled = reviewing;
+    $("confirm-transfer").disabled = reviewing;
   }
   if (workflow.phase === "editor") {
     if (entering) {
-      $("edit-text").value = workflow.text;
-      text("editor-error", "");
+      $("edit-text").value = workflow.editText ?? workflow.text;
+      editNotice = Boolean(workflow.editRedacted);
+      dirtyEdit = false;
+      text("editor-error", editNotice ? "Recognized secrets were redacted from your retained draft." : "");
     }
     $("done-edit").disabled = reviewing;
     $("cancel-edit").disabled = reviewing;
     $("editor-back").disabled = reviewing;
   }
+  if (["transfer", "complete", "transfer-error"].includes(workflow.phase)) renderTransfer(workflow, run, reviewing);
 }
 
 function renderIssue() {
@@ -312,14 +328,15 @@ async function refresh(force = false) {
   try {
     const response = await request("sidebar:state", { windowId, textVersion: workflow?.textVersion });
     if (version !== readVersion) return;
-    if (!response.source?.stale) renderAuth(response.auth ?? { phase: "offline" });
-    if (response.auth?.phase !== "connected" || response.source?.stale) {
-      if (["signed-out", "pending"].includes(response.auth?.phase)) setWorkflow(null);
-      return;
-    }
+    if (!response.source?.stale) renderAuth(response.auth ?? { phase: "offline" }, Boolean(response.workflow));
     if (response.workflow) {
+      if (workflow && workflow.phase !== response.workflow.phase) focusOnNextScreen = true;
       setWorkflow(response.workflow, response.run);
       updateScreen();
+      return;
+    }
+    if (response.auth?.phase !== "connected" || response.source?.stale) {
+      if (["signed-out", "pending"].includes(response.auth?.phase)) setWorkflow(null);
       return;
     }
     if (reviewing) return;
@@ -335,6 +352,45 @@ async function refresh(force = false) {
     highlightDestination(response.highlight);
   } finally {
     if (pendingRead === version) pendingRead = 0;
+  }
+}
+
+async function transferCommand(type, action) {
+  if (reviewing || !workflow || !run) return;
+  const previous = screen;
+  const runId = run.id;
+  reviewing = true;
+  readVersion += 1;
+  text("transfer-command-error", "");
+  text("complete-notice", "");
+  updateScreen();
+  const response = await request(type, { windowId, runId, action });
+  reviewing = false;
+  readVersion += 1;
+  if (response.ok) {
+    focusOnNextScreen = true;
+    setWorkflow(response.workflow, response.run);
+    if (action === "discard") {
+      source = { state: "loading" };
+      run = null;
+    }
+    updateScreen();
+    if (response.workflow?.copyRequest) {
+      let success = false;
+      try {
+        await navigator.clipboard.writeText(response.workflow.text);
+        success = true;
+      } catch {
+        // The result screen offers selectable text when Chrome rejects clipboard access.
+      }
+      await request("raw:clipboard", { windowId, runId, ticket: response.workflow.copyRequest, success });
+    }
+    void refresh(true);
+  } else {
+    updateScreen();
+    const notice = previous === "preview" ? "preview-notice" :
+      previous === "complete" ? "complete-notice" : "transfer-command-error";
+    text(notice, descriptions[response.code] ?? descriptions.worker_request);
   }
 }
 
@@ -388,7 +444,11 @@ async function review(action) {
   const previous = screen;
   const payload = { windowId, runId: run.id, action };
   if (action === "prepare") payload.acceptPartial = $("partial-confirm").checked;
-  if (action === "done") payload.text = $("edit-text").value;
+  if (["done", "cancel"].includes(action)) clearTimeout(editTimer);
+  if (action === "done") {
+    payload.text = sanitizeText($("edit-text").value);
+    payload.modified = editNotice || payload.text !== $("edit-text").value;
+  }
   reviewing = true;
   readVersion += 1;
   updateScreen();
@@ -403,13 +463,25 @@ async function review(action) {
       source = { state: "loading" };
       void refresh(true);
     }
-    if (action === "done" || action === "cancel") $("edit-text").value = "";
+    if (action === "done" || action === "cancel") {
+      $("edit-text").value = "";
+      dirtyEdit = false;
+    }
   }
   updateScreen();
   if (!response.ok) {
     const notice = previous === "editor" ? "editor-error" : previous === "preview" ? "preview-notice" : "prepare-error";
     text(notice, descriptions[response.code] ?? descriptions.worker_request);
   }
+}
+
+function retainEdit() {
+  clearTimeout(editTimer);
+  if (!dirtyEdit || workflow?.phase !== "editor" || reviewing) return;
+  const input = $("edit-text").value;
+  const sanitized = sanitizeText(input);
+  void request("raw:review", { windowId, runId: run.id, action: "draft", text: sanitized,
+    modified: editNotice || sanitized !== input });
 }
 
 trigger.addEventListener("click", () => list.hidden ? openChoices() : closeChoices(true));
@@ -464,6 +536,18 @@ $("preview-back").addEventListener("click", () => review("results"));
 $("done-edit").addEventListener("click", () => review("done"));
 $("cancel-edit").addEventListener("click", () => review("cancel"));
 $("editor-back").addEventListener("click", () => review("cancel"));
+$("edit-text").addEventListener("input", () => {
+  dirtyEdit = true;
+  clearTimeout(editTimer);
+  editTimer = setTimeout(retainEdit, 250);
+});
+$("confirm-transfer").addEventListener("click", () => transferCommand("raw:confirm"));
+$("copy-fallback").addEventListener("click", () => transferCommand("raw:retry", "copy"));
+$("retry-insert").addEventListener("click", () => transferCommand("raw:retry", "insert"));
+$("retry-save").addEventListener("click", () => transferCommand("raw:retry", "save"));
+$("complete-restart").addEventListener("click", () => transferCommand("raw:retry", "discard"));
+$("error-restart").addEventListener("click", () => transferCommand("raw:retry", "discard"));
+$("manual-text").addEventListener("focus", (event) => event.target.select());
 
 function onTabActivated(info) {
   if (info.windowId !== windowId) return;
@@ -490,6 +574,7 @@ void chrome.windows.getCurrent().then((window) => {
 }, () => renderAuth({ phase: "offline" }));
 const poll = setInterval(() => void refresh(), 850);
 window.addEventListener("pagehide", () => {
+  retainEdit();
   clearInterval(poll);
   clearTimeout(highlightTimer);
   chrome.tabs.onActivated.removeListener(onTabActivated);

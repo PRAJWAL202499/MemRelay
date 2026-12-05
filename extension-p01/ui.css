@@ -412,6 +412,21 @@ p { margin: 0; }
 .editor-label { display: block; }
 .context-editor { display: block; width: 100%; min-height: clamp(170px, 36vh, 410px); padding: 14px; resize: vertical; }
 .editor-note { text-align: left; margin-bottom: 14px; }
+.sidebar-main :is(#preview, #editor, #transfer, #complete, #transfer-error) h1:focus { outline: none; }
+.transfer-card { padding: 13px 15px; margin: 14px 0; }
+.transfer-steps { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.transfer-steps li { display: flex; gap: 8px; align-items: center; }
+.transfer-steps .icon { width: 15px; height: 15px; }
+.transfer-card .progress-track { margin: 13px 0 2px; }
+.transfer-summary { display: grid; gap: 8px; }
+.transfer-summary div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.transfer-summary dt { color: var(--text-secondary); font-size: 11px; }
+.transfer-summary dd { margin: 0; display: flex; gap: 6px; align-items: center; text-align: right; }
+.transfer-summary img, .transfer-summary .icon { width: 17px; height: 17px; }
+.transfer-steps [data-status="success"], .transfer-summary [data-status="success"] { color: var(--positive); }
+.transfer-steps [data-status="error"], .transfer-summary [data-status="error"] { color: var(--warning); }
+#complete-name { overflow-wrap: anywhere; }
+#transfer-error .button, #manual-copy { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
 }

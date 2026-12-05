@@ -37,6 +37,7 @@ class RawMessageSerializer(serializers.Serializer):
     content = serializers.CharField(max_length=5_000_000, trim_whitespace=False)
     id = serializers.CharField(max_length=255, trim_whitespace=False)
     sequence = serializers.IntegerField(min_value=1, max_value=2**31 - 1)
+    is_complete = serializers.BooleanField(default=True)
 
 
 class SaveSerializer(SourceSerializer, SummaryEditSerializer):
@@ -148,7 +149,8 @@ def save(request):
                     conversation.save(update_fields=["title", "updated_at"])
                 Message.objects.bulk_create(
                     [Message(conversation=conversation, source_message_id=row["id"],
-                             sequence=row["sequence"], role=row["role"], content=row["content"])
+                             sequence=row["sequence"], role=row["role"], content=row["content"],
+                             is_complete=row["is_complete"])
                      for row in data["messages"]],
                     update_conflicts=True, unique_fields=["conversation", "source_message_id"],
                     update_fields=["sequence", "role", "content", "is_complete", "updated_at"],

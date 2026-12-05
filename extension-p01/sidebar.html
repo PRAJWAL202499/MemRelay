@@ -107,8 +107,8 @@
         <button class="button secondary" id="edit-context">Edit context</button>
         <button class="button secondary" id="change-mode">Change mode</button>
       </div>
-      <button class="button primary" id="confirm-transfer" disabled><span id="confirm-label">Continue</span> <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
-      <p class="fine-print" id="confirm-note">Review your context before continuing.</p>
+      <button class="button primary" id="confirm-transfer"><span id="confirm-label">Continue</span> <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#arrow"/></svg></button>
+      <p class="fine-print" id="confirm-note"></p>
     </section>
     <section id="editor" hidden>
       <div class="screen-bar"><button class="back" id="editor-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge">Editing</span></div>
@@ -119,6 +119,47 @@
       <p class="notice" id="editor-error" role="status"></p>
       <button class="button primary" id="done-edit">Done <svg class="icon" aria-hidden="true"><use href="assets/ui.svg#check"/></svg></button>
       <button class="button secondary" id="cancel-edit">Cancel edits</button>
+    </section>
+    <section id="transfer" hidden>
+      <div class="center-flow">
+        <div class="hero-icon glass"><span class="spinner" aria-hidden="true"></span></div>
+        <h1 tabindex="-1">Moving your context.</h1>
+        <p class="intro" id="transfer-intro"></p>
+      </div>
+      <div class="glass transfer-card" role="status" aria-atomic="true">
+        <ul class="transfer-steps" id="transfer-steps"></ul>
+        <div class="progress-track" aria-hidden="true"></div>
+      </div>
+      <p class="fine-print" id="transfer-note"></p>
+    </section>
+    <section id="complete" hidden>
+      <div class="center-flow">
+        <div class="hero-icon glass"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#check"/></svg></div>
+        <h1 tabindex="-1">You’re all set.</h1>
+        <p class="intro"><span id="complete-name"></span><br>Open your dashboard to view your saved context.</p>
+      </div>
+      <dl class="glass transfer-card transfer-summary" id="complete-summary"></dl>
+      <a class="button primary" href="http://127.0.0.1:8000/dashboard/" target="_blank" rel="noopener">Open dashboard <svg class="icon external" aria-hidden="true"><use href="assets/ui.svg#external"/></svg></a>
+      <button class="button secondary" id="complete-restart">Start another transfer</button>
+      <p class="notice" id="complete-notice" role="status"></p>
+    </section>
+    <section id="transfer-error" hidden>
+      <div class="center-flow">
+        <div class="hero-icon glass"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#alert"/></svg></div>
+        <h1 id="transfer-error-title" tabindex="-1"></h1>
+        <p class="intro" id="transfer-error-detail"></p>
+      </div>
+      <dl class="glass transfer-card transfer-summary" id="error-summary"></dl>
+      <button class="button primary" id="copy-fallback">Copy context</button>
+      <button class="button secondary" id="retry-insert">Retry insertion</button>
+      <button class="button secondary" id="retry-save">Retry save</button>
+      <p class="fine-print" id="retry-insert-note">Retry checks the composer for existing text first.</p>
+      <div id="manual-copy" hidden>
+        <label class="intro editor-label" for="manual-text">Select and copy your approved context.</label>
+        <textarea class="glass context-editor" id="manual-text" readonly spellcheck="false"></textarea>
+      </div>
+      <button class="button secondary" id="error-restart">Start another transfer</button>
+      <p class="notice" id="transfer-command-error" role="status"></p>
     </section>
     <section id="issue" hidden>
       <div class="screen-bar"><button class="back" id="issue-back"><svg class="icon" aria-hidden="true"><use href="assets/ui.svg#left"/></svg>Back</button><span class="badge" id="issue-badge"></span></div>

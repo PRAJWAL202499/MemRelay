@@ -62,7 +62,9 @@ class DeveloperDashboardTests(TestCase):
         for account in context["users"]:
             self.assertEqual((account["conversations"], account["messages"], account["summaries"]), (1, 1, 2))
         self.assertEqual(dict(context["platforms"]), {"ChatGPT": 1, "Claude": 1, "Gemini": 0})
-        self.assertEqual(dict(context["outcomes"]), {"Inserted": 0, "Copied": 4, "Insertion unverified": 0, "Failed": 0})
+        self.assertEqual(dict(context["outcomes"]), {
+            "Awaiting transfer result": 0, "Inserted": 0, "Copied": 4, "Insertion unverified": 0, "Failed": 0,
+        })
         self.assertEqual(context["ai_count"], 0)
         self.assertContains(response, "Disabled")
         self.assertContains(response, "No requests logged")
